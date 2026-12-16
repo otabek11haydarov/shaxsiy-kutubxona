@@ -372,3 +372,58 @@ async def test_stage1_catalog_endpoints_regression():
         assert len(search.json()["local_matches"]) >= 1
         assert (await client.get("/api/v1/genres")).status_code == 200
         assert (await client.get("/api/v1/authors", params={"q": "qodiriy"})).status_code == 200
+
+
+async def test_vercel_and_cross_origin_cookie_flags(monkeypatch: pytest.MonkeyPatch):
+    from fastapi import Response
+    from app.core.security import set_auth_cookie
+    from app.main import create_app
+
+    # 1. Unified Vercel (VERCEL=1): Secure + HttpOnly + SameSite=lax + Vercel CORS origins
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("COOKIE_SECURE", "false")
+    monkeypatch.delenv("COOKIE_SAMESITE", raising=False)
+    monkeypatch.setenv("CORS_ORIGINS", "https://shaxsiy-kutubxona.vercel.app/")
+    get_settings.cache_clear()
+
+    resp_vercel = Response()
+    set_auth_cookie(resp_vercel, "dummy-jwt")
+    cookie_vercel = resp_vercel.headers.get("set-cookie", "").lower()
+    assert "secure" in cookie_vercel
+    assert "httponly" in cookie_vercel
+    assert "samesite=lax" in cookie_vercel
+
+    vercel_app = create_app()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=vercel_app),
+        base_url="http://test",
+    ) as client:
+        for origin in (
+            "https://shaxsiy-kutubxona.vercel.app",
+            "https://shaxsiy-kutubxona-git-main.vercel.app",
+        ):
+            preflight = await client.options(
+                "/api/v1/auth/google",
+                headers={
+                    "Origin": origin,
+                    "Access-Control-Request-Method": "POST",
+                },
+            )
+            assert preflight.status_code == 200
+            assert preflight.headers.get("access-control-allow-origin") == origin
+            assert preflight.headers.get("access-control-allow-credentials") == "true"
+
+    # 2. External HTTPS FastAPI backend serving Vercel frontend (COOKIE_SECURE=true, VERCEL unset):
+    #    Secure + HttpOnly + SameSite=none so cross-origin credentials:'include' works
+    monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.setenv("COOKIE_SECURE", "true")
+    monkeypatch.delenv("COOKIE_SAMESITE", raising=False)
+    get_settings.cache_clear()
+
+    resp_ext = Response()
+    set_auth_cookie(resp_ext, "dummy-jwt")
+    cookie_ext = resp_ext.headers.get("set-cookie", "").lower()
+    assert "secure" in cookie_ext
+    assert "httponly" in cookie_ext
+    assert "samesite=none" in cookie_ext
+

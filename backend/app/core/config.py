@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -47,8 +48,10 @@ class Settings(BaseSettings):
     supabase_storage_bucket: str = "book-covers"
     cors_origins: str = (
         "http://localhost:5173,http://localhost:5174,"
-        "http://127.0.0.1:5173,http://127.0.0.1:5174"
+        "http://127.0.0.1:5173,http://127.0.0.1:5174,"
+        "https://shaxsiy-kutubxona.vercel.app"
     )
+    cors_origin_regex: str = r"^https://shaxsiy-kutubxona(-[a-z0-9-]+)?\.vercel\.app$"
 
     # Stage 2: Google OAuth 2.0 & HttpOnly Cookie JWT Authentication
     google_client_id: str = ""
@@ -57,6 +60,7 @@ class Settings(BaseSettings):
     jwt_expire_days: int = 7
     allow_only_gmail: bool = True
     cookie_secure: bool = False
+    cookie_samesite: str = ""
 
     @property
     def async_database_url(self) -> str:
@@ -65,12 +69,18 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         origins = [
-            origin.strip()
+            origin.strip().rstrip("/")
             for origin in self.cors_origins.split(",")
             if origin.strip() and origin.strip() != "*"
         ]
-        for env_key in ("VERCEL_URL", "VERCEL_PROJECT_PRODUCTION_URL"):
-            host = os.getenv(env_key, "").strip().removeprefix("https://").removeprefix("http://")
+        for env_key in ("VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL"):
+            host = (
+                os.getenv(env_key, "")
+                .strip()
+                .removeprefix("https://")
+                .removeprefix("http://")
+                .rstrip("/")
+            )
             if host:
                 url = f"https://{host}"
                 if url not in origins:
@@ -78,8 +88,23 @@ class Settings(BaseSettings):
         return origins
 
     @property
+    def effective_cookie_samesite(self) -> Literal["lax", "strict", "none"]:
+        raw = self.cookie_samesite.strip().lower()
+        if raw in ("lax", "strict", "none"):
+            return raw  # type: ignore[return-value]
+        if os.getenv("VERCEL") == "1":
+            return "lax"
+        if self.cookie_secure:
+            return "none"
+        return "lax"
+
+    @property
     def effective_cookie_secure(self) -> bool:
-        return self.cookie_secure or os.getenv("VERCEL") == "1"
+        return (
+            self.cookie_secure
+            or os.getenv("VERCEL") == "1"
+            or self.effective_cookie_samesite == "none"
+        )
 
     @property
     def has_google_oauth_config(self) -> bool:

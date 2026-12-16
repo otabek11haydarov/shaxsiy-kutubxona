@@ -136,7 +136,7 @@ def set_auth_cookie(response: Response, token: str) -> None:
         value=token,
         httponly=True,
         secure=settings.effective_cookie_secure,
-        samesite="lax",
+        samesite=settings.effective_cookie_samesite,
         max_age=settings.jwt_expire_days * 24 * 60 * 60,
         path="/",
     )
@@ -148,7 +148,7 @@ def clear_auth_cookie(response: Response) -> None:
         key=ACCESS_TOKEN_COOKIE,
         httponly=True,
         secure=settings.effective_cookie_secure,
-        samesite="lax",
+        samesite=settings.effective_cookie_samesite,
         path="/",
     )
 

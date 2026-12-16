@@ -19,11 +19,11 @@ async def lifespan(_app: FastAPI):
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
-        title="Shaxsiy Kutubxona — Global Book Catalog API (Stage 1)",
-        version="1.0.0",
+        title="Shaxsiy Kutubxona — Global Catalog & Personal Shelves API (Stage 2)",
+        version="2.0.0",
         description=(
-            "Global kitob katalogi, pg_trgm qidiruv, dublikat tekshiruvi va "
-            "Supabase Storage muqova xizmati."
+            "Global kitob katalogi, pg_trgm qidiruv, Google OAuth 2.0 (HttpOnly cookie), "
+            "shaxsiy javonlar, mutolaa statistikasi va Supabase Storage muqova xizmati."
         ),
         lifespan=lifespan,
     )
@@ -31,6 +31,7 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
+        allow_origin_regex=settings.cors_origin_regex or None,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

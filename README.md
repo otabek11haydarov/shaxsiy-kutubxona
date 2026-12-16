@@ -43,6 +43,7 @@ Loyiha [vercel.json](./vercel.json), [api/index.py](./api/index.py) va ildiz [re
    - `VITE_GOOGLE_CLIENT_ID` — Xuddi shu Google Cloud OAuth 2.0 Web Client ID
    - `JWT_SECRET_KEY` — 64 belgili maxfiy hex kalit
    - `ALLOW_ONLY_GMAIL` — `true`
-   - `COOKIE_SECURE` — `true`
+   - `COOKIE_SECURE` — `true` *(Vercel `VERCEL=1` muhitida avtomatik `Secure; HttpOnly; SameSite=Lax`, tashqi HTTPS FastAPI serverida `COOKIE_SECURE=true` bo'lganda esa avtomatik `Secure; HttpOnly; SameSite=None` ishlatiladi)*
+   - `CORS_ORIGINS` — `https://<loyihangiz>.vercel.app` *(`https://shaxsiy-kutubxona*.vercel.app` hamda `VERCEL_URL` / `VERCEL_PROJECT_PRODUCTION_URL` avtomatik ruxsat etilgan)*
    - *(Eslatma: `VITE_API_URL` kiritilmasa, productionda avtomatik `/api/v1` ishlatiladi.)*
 3. **Deploy** bosing va tayyor bo'lgan `https://<loyiha>.vercel.app` manzilini **Google Cloud Console → Credentials → OAuth 2.0 Client ID → Authorized JavaScript origins** ro'yxatiga qo'shib saqlang.
