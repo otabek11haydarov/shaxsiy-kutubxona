@@ -1,0 +1,980 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { SEED_BOOKS } from '../data/seedBooks';
+import {
+  AUTH_UNAUTHORIZED_EVENT,
+  AnalyticsSummary,
+  ApiError,
+  BulkImportShelfItemPayload,
+  addBookToShelf,
+  addShelfBookQuote,
+  bulkImportShelves,
+  createCatalogBook,
+  deleteShelfBook,
+  deleteShelfBookQuote,
+  fetchAnalyticsSummary,
+  fetchCurrentUser,
+  fetchUserReadingLogs,
+  fetchUserShelves,
+  logShelfBookPages,
+  loginWithGoogle,
+  logoutUser,
+  mapApiReadingLogToReadingLog,
+  mapApiUserBookToBook,
+  updateShelfBook,
+  updateUserDailyGoal,
+} from '../services/api';
+import {
+  AuthUser,
+  Book,
+  BookFormat,
+  BookStatus,
+  BookTrack,
+  CompleteBookPayload,
+  NewBookInput,
+  QUARTER_LABELS,
+  Quarter,
+  ReadingLog,
+  ReserveCategory,
+  ThemeMode,
+  ToastItem,
+  addDaysToDateString,
+  getLocalDateString,
+} from '../types/book';
+
+const DEFAULT_DAILY_GOAL = 20;
+
+interface LogPagesResult {
+  added: number;
+  reachedBookEnd: boolean;
+  metDailyGoalNow: boolean;
+}
+
+interface ImportResult {
+  ok: boolean;
+  error?: string;
+}
+
+interface LibraryContextValue {
+  user: AuthUser | null;
+  authLoading: boolean;
+  authError: string | null;
+  shelfLoading: boolean;
+  importingStarter: boolean;
+  showOnboarding: boolean;
+  books: Book[];
+  readingLogs: ReadingLog[];
+  analyticsSummary: AnalyticsSummary | null;
+  theme: ThemeMode;
+  dailyGoal: number;
+  todayStr: string;
+  todayPages: number;
+  streakDays: number;
+  toasts: ToastItem[];
+  toggleTheme: () => void;
+  clearAuthError: () => void;
+  loginWithGoogleCredential: (credential: string) => Promise<void>;
+  logout: () => Promise<void>;
+  startEmptyShelf: () => void;
+  importStarterPlan: () => Promise<void>;
+  setDailyGoal: (goal: number) => Promise<void>;
+  addBook: (input: NewBookInput) => Promise<Book | null>;
+  updateBook: (bookId: string, updates: Partial<Book>) => Promise<void>;
+  deleteBook: (bookId: string) => Promise<void>;
+  logPages: (bookId: string, pages: number) => Promise<LogPagesResult>;
+  completeBook: (bookId: string, payload: CompleteBookPayload) => Promise<void>;
+  startReading: (bookId: string, track?: BookTrack) => Promise<void>;
+  moveToPlan: (bookId: string, quarter: Quarter) => Promise<void>;
+  reorderPlanBook: (bookId: string, direction: 'up' | 'down') => Promise<void>;
+  changeBookQuarter: (bookId: string, quarter: Quarter) => Promise<void>;
+  addQuote: (bookId: string, quote: string) => Promise<void>;
+  removeQuote: (bookId: string, quoteIndex: number) => Promise<void>;
+  toggleRereadOnPaper: (bookId: string) => Promise<void>;
+  exportBackupJson: () => void;
+  importBackupJson: (rawJson: string) => Promise<ImportResult>;
+  resetToSeedData: () => Promise<void>;
+  pushToast: (message: string, type?: ToastItem['type']) => void;
+  dismissToast: (id: string) => void;
+}
+
+const LibraryContext = createContext<LibraryContextValue | null>(null);
+
+export function calculateReadingStreak(
+  logs: ReadingLog[],
+  dailyGoal: number,
+  todayStr: string
+): number {
+  const pagesByDate: Record<string, number> = {};
+  for (const log of logs) {
+    pagesByDate[log.date] = (pagesByDate[log.date] ?? 0) + log.pages;
+  }
+
+  const todayMet = (pagesByDate[todayStr] ?? 0) >= dailyGoal;
+  let cursor = todayMet ? todayStr : addDaysToDateString(todayStr, -1);
+  let streak = 0;
+
+  for (let i = 0; i < 3650; i += 1) {
+    if ((pagesByDate[cursor] ?? 0) >= dailyGoal) {
+      streak += 1;
+      cursor = addDaysToDateString(cursor, -1);
+    } else {
+      break;
+    }
+  }
+
+  return streak;
+}
+
+function mapBookToBulkImportItem(book: Partial<Book>, fallbackIndex: number): BulkImportShelfItemPayload {
+  const validStatuses: BookStatus[] = ['reading', 'want_to_read', 'completed', 'reserve'];
+  const status: BookStatus = validStatuses.includes(book.status as BookStatus)
+    ? (book.status as BookStatus)
+    : 'want_to_read';
+
+  const validFormats: BookFormat[] = ['paper', 'audio', 'ebook'];
+  const format: BookFormat = validFormats.includes(book.format as BookFormat)
+    ? (book.format as BookFormat)
+    : 'paper';
+
+  const validTracks: BookTrack[] = ['main', 'parallel'];
+  const track: BookTrack | null = validTracks.includes(book.track as BookTrack)
+    ? (book.track as BookTrack)
+    : status === 'reading'
+      ? 'main'
+      : null;
+
+  const validQuarters: Quarter[] = ['Q1', 'Q2', 'Q3', 'Q4'];
+  const quarter: Quarter | null = validQuarters.includes(book.quarter as Quarter)
+    ? (book.quarter as Quarter)
+    : status === 'want_to_read'
+      ? 'Q1'
+      : null;
+
+  const validReserve: ReserveCategory[] = ['year2', 'paper_reread', 'free_time'];
+  const reserveCategory: ReserveCategory | null = validReserve.includes(
+    book.reserveCategory as ReserveCategory
+  )
+    ? (book.reserveCategory as ReserveCategory)
+    : status === 'reserve'
+      ? 'free_time'
+      : null;
+
+  const totalPages = Math.max(1, Math.round(Number(book.totalPages) || 200));
+  const rawCurrent = Math.max(0, Math.round(Number(book.currentPage) || 0));
+  const currentPage = status === 'completed' ? totalPages : Math.min(totalPages, rawCurrent);
+
+  const rating =
+    book.rating !== null && book.rating !== undefined && !Number.isNaN(Number(book.rating))
+      ? Math.min(5, Math.max(1, Math.round(Number(book.rating))))
+      : null;
+
+  return {
+    title: typeof book.title === 'string' && book.title.trim() ? book.title.trim() : 'Nomsiz kitob',
+    author: typeof book.author === 'string' && book.author.trim() ? book.author.trim() : null,
+    genre: typeof book.genre === 'string' && book.genre.trim() ? book.genre.trim() : null,
+    status,
+    format,
+    track,
+    quarter,
+    reserve_category: reserveCategory,
+    priority_order:
+      typeof book.priorityOrder === 'number' && book.priorityOrder >= 0
+        ? book.priorityOrder
+        : fallbackIndex + 1,
+    total_pages: totalPages,
+    current_page: currentPage,
+    rating,
+    notes: typeof book.notes === 'string' && book.notes.trim() ? book.notes.trim() : null,
+    quotes: Array.isArray(book.quotes)
+      ? book.quotes.filter((q): q is string => typeof q === 'string' && q.trim().length > 0)
+      : [],
+    reread_on_paper: Boolean(book.rereadOnPaper),
+    started_at: typeof book.startedAt === 'string' ? book.startedAt : null,
+    completed_at: typeof book.completedAt === 'string' ? book.completedAt : null,
+  };
+}
+
+export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [shelfLoading, setShelfLoading] = useState<boolean>(false);
+  const [importingStarter, setImportingStarter] = useState<boolean>(false);
+  const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(false);
+
+  const [books, setBooks] = useState<Book[]>([]);
+  const [readingLogs, setReadingLogs] = useState<ReadingLog[]>([]);
+  const [analyticsSummary, setAnalyticsSummary] = useState<AnalyticsSummary | null>(null);
+  const [theme, setTheme] = useState<ThemeMode>('dark');
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+
+  const todayStr = getLocalDateString();
+  const dailyGoal = user?.daily_page_goal ?? DEFAULT_DAILY_GOAL;
+
+  // Apply theme class to root HTML element
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') {
+      root.classList.add('dark');
+    } else {
+      root.classList.remove('dark');
+    }
+  }, [theme]);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const pushToast = useCallback((message: string, type: ToastItem['type'] = 'success') => {
+    const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setToasts((prev) => [...prev.slice(-3), { id, message, type }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 4200);
+  }, []);
+
+  const refreshAnalytics = useCallback(async () => {
+    try {
+      const summary = await fetchAnalyticsSummary(getLocalDateString());
+      setAnalyticsSummary(summary);
+    } catch {
+      // Non-fatal: dashboard falls back seamlessly to local derivations
+    }
+  }, []);
+
+  const loadUserLibrary = useCallback(async () => {
+    setShelfLoading(true);
+    try {
+      const [loadedBooks, loadedLogs, loadedAnalytics] = await Promise.all([
+        fetchUserShelves(),
+        fetchUserReadingLogs(),
+        fetchAnalyticsSummary(getLocalDateString()).catch(() => null),
+      ]);
+      setBooks(loadedBooks);
+      setReadingLogs(loadedLogs);
+      if (loadedAnalytics) {
+        setAnalyticsSummary(loadedAnalytics);
+      }
+      if (loadedBooks.length > 0) {
+        setOnboardingDismissed(true);
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        return;
+      }
+      const msg = err instanceof Error ? err.message : "Kutubxonani yuklashda xatolik yuz berdi.";
+      pushToast(msg, 'error');
+    } finally {
+      setShelfLoading(false);
+    }
+  }, [pushToast]);
+
+  // Bootstrap authentication session via HttpOnly cookie on initial load
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setAuthLoading(true);
+      const currentUser = await fetchCurrentUser();
+      if (cancelled) return;
+      if (currentUser) {
+        setUser(currentUser);
+        await loadUserLibrary();
+      } else {
+        setUser(null);
+      }
+      if (!cancelled) {
+        setAuthLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [loadUserLibrary]);
+
+  // Global 401 handler -> redirect to LoginPage cleanly
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      setUser(null);
+      setBooks([]);
+      setReadingLogs([]);
+      setAnalyticsSummary(null);
+      setOnboardingDismissed(false);
+      setAuthError("Sessiya muddati tugadi. Iltimos, Google orqali qayta kiring.");
+    };
+    window.addEventListener(AUTH_UNAUTHORIZED_EVENT, handleUnauthorized);
+    return () => window.removeEventListener(AUTH_UNAUTHORIZED_EVENT, handleUnauthorized);
+  }, []);
+
+  const clearAuthError = useCallback(() => {
+    setAuthError(null);
+  }, []);
+
+  const loginWithGoogleCredential = useCallback(
+    async (credential: string) => {
+      setAuthError(null);
+      try {
+        const loggedInUser = await loginWithGoogle(credential);
+        setUser(loggedInUser);
+        setOnboardingDismissed(false);
+        await loadUserLibrary();
+        pushToast(`Xush kelibsiz, ${loggedInUser.full_name}!`, 'success');
+      } catch (err) {
+        const msg =
+          err instanceof ApiError
+            ? err.detail
+            : "Google orqali kirishda kutilmagan xatolik yuz berdi.";
+        setAuthError(msg);
+      }
+    },
+    [loadUserLibrary, pushToast]
+  );
+
+  const logout = useCallback(async () => {
+    try {
+      await logoutUser();
+    } catch {
+      // Clear local session regardless of network failure
+    }
+    setUser(null);
+    setBooks([]);
+    setReadingLogs([]);
+    setAnalyticsSummary(null);
+    setOnboardingDismissed(false);
+    setAuthError(null);
+    pushToast("Tizimdan muvaffaqiyatli chiqdingiz.", 'info');
+  }, [pushToast]);
+
+  const startEmptyShelf = useCallback(() => {
+    setOnboardingDismissed(true);
+    pushToast("Bo'sh shaxsiy javoningiz tayyor! Istalgan kitobni qo'shishingiz mumkin.", 'info');
+  }, [pushToast]);
+
+  const importStarterPlan = useCallback(async () => {
+    setImportingStarter(true);
+    try {
+      const payloadItems = SEED_BOOKS.map((book, idx) => mapBookToBulkImportItem(book, idx));
+      const result = await bulkImportShelves(payloadItems);
+      setOnboardingDismissed(true);
+      await loadUserLibrary();
+      pushToast(
+        `${result.importedCount} ta boshlang'ich reja kitobi javoningizga yuklandi!`,
+        'success'
+      );
+    } catch (err) {
+      const msg =
+        err instanceof ApiError
+          ? err.detail
+          : "Boshlang'ich reja kitoblarini yuklashda xatolik yuz berdi.";
+      pushToast(msg, 'error');
+    } finally {
+      setImportingStarter(false);
+    }
+  }, [loadUserLibrary, pushToast]);
+
+  const todayPages = useMemo(() => {
+    if (analyticsSummary) {
+      return analyticsSummary.today_pages;
+    }
+    return readingLogs
+      .filter((log) => log.date === todayStr)
+      .reduce((sum, log) => sum + log.pages, 0);
+  }, [analyticsSummary, readingLogs, todayStr]);
+
+  const streakDays = useMemo(() => {
+    if (analyticsSummary) {
+      return analyticsSummary.current_streak;
+    }
+    return calculateReadingStreak(readingLogs, dailyGoal, todayStr);
+  }, [analyticsSummary, readingLogs, dailyGoal, todayStr]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  }, []);
+
+  const setDailyGoal = useCallback(
+    async (goal: number) => {
+      const clamped = Math.max(5, Math.min(500, Math.round(goal)));
+      try {
+        const updatedUser = await updateUserDailyGoal(clamped);
+        setUser(updatedUser);
+        await refreshAnalytics();
+        pushToast(`Kunlik maqsad ${clamped} bet qilib belgilandi.`, 'info');
+      } catch (err) {
+        const msg = err instanceof ApiError ? err.detail : "Kunlik maqsadni saqlab bo'lmadi.";
+        pushToast(msg, 'error');
+      }
+    },
+    [pushToast, refreshAnalytics]
+  );
+
+  const addBook = useCallback(
+    async (input: NewBookInput): Promise<Book | null> => {
+      const today = getLocalDateString();
+      let catalogBookId = input.catalogBookId;
+
+      if (!catalogBookId) {
+        const catalogRes = await createCatalogBook({
+          title: input.title,
+          author_names: input.author
+            .split(',')
+            .map((a) => a.trim())
+            .filter(Boolean),
+          genre_slugs: [input.genre],
+          default_pages: Math.max(1, Math.round(input.totalPages)),
+          language: 'uz',
+          description: input.notes.trim() || null,
+          external_cover_url:
+            input.coverUrl && input.coverUrl.startsWith('http') ? input.coverUrl : null,
+          force_create: true,
+        });
+        if (catalogRes.kind === 'created') {
+          catalogBookId = catalogRes.book.id;
+        } else if (catalogRes.kind === 'duplicate' && catalogRes.duplicates.length > 0) {
+          catalogBookId = catalogRes.duplicates[0].id;
+        } else {
+          pushToast("Kitobni global katalogga saqlab bo'lmadi.", 'error');
+          return null;
+        }
+      }
+
+      const quarterBooks = books.filter(
+        (b) => b.status === 'want_to_read' && b.quarter === input.quarter
+      );
+      const maxOrder = quarterBooks.reduce((max, b) => Math.max(max, b.priorityOrder ?? 0), 0);
+      const totalPages = Math.max(1, Math.round(input.totalPages));
+      const currentPage =
+        input.status === 'completed'
+          ? totalPages
+          : Math.min(totalPages, Math.max(0, Math.round(input.currentPage)));
+
+      try {
+        const created = await addBookToShelf({
+          book_id: catalogBookId,
+          status: input.status,
+          format: input.format,
+          track: input.track,
+          quarter: input.quarter,
+          reserve_category: input.reserveCategory,
+          priority_order:
+            input.status === 'want_to_read' ? maxOrder + 1 : (input.priorityOrder ?? 0),
+          total_pages: totalPages,
+          current_page: currentPage,
+          rating: input.rating,
+          notes: input.notes.trim() || null,
+          reread_on_paper: input.rereadOnPaper,
+          started_at: input.status === 'reading' ? (input.startedAt ?? today) : input.startedAt,
+          completed_at:
+            input.status === 'completed' ? (input.completedAt ?? today) : input.completedAt,
+          quotes: input.quotes ?? [],
+        });
+
+        setBooks((prev) => [created, ...prev]);
+        setOnboardingDismissed(true);
+        await refreshAnalytics();
+        pushToast(`"${created.title}" kutubxonaga qo'shildi!`, 'success');
+        return created;
+      } catch (err) {
+        const msg =
+          err instanceof ApiError ? err.detail : "Kitobni javonga qo'shishda xatolik yuz berdi.";
+        pushToast(msg, 'error');
+        return null;
+      }
+    },
+    [books, pushToast, refreshAnalytics]
+  );
+
+  const updateBook = useCallback(
+    async (bookId: string, updates: Partial<Book>) => {
+      try {
+        const payload: Parameters<typeof updateShelfBook>[1] = {};
+        if (updates.status !== undefined) payload.status = updates.status;
+        if (updates.format !== undefined) payload.format = updates.format;
+        if (updates.track !== undefined) payload.track = updates.track;
+        if (updates.quarter !== undefined) payload.quarter = updates.quarter;
+        if (updates.reserveCategory !== undefined) {
+          payload.reserve_category = updates.reserveCategory;
+        }
+        if (updates.priorityOrder !== undefined) payload.priority_order = updates.priorityOrder;
+        if (updates.totalPages !== undefined) {
+          payload.total_pages = Math.max(1, Math.round(updates.totalPages));
+        }
+        if (updates.currentPage !== undefined) {
+          payload.current_page = Math.max(0, Math.round(updates.currentPage));
+        }
+        if (updates.rating !== undefined) payload.rating = updates.rating;
+        if (updates.notes !== undefined) payload.notes = updates.notes;
+        if (updates.rereadOnPaper !== undefined) {
+          payload.reread_on_paper = updates.rereadOnPaper;
+        }
+        if (updates.startedAt !== undefined) payload.started_at = updates.startedAt;
+        if (updates.completedAt !== undefined) payload.completed_at = updates.completedAt;
+
+        const updated = await updateShelfBook(bookId, payload);
+        setBooks((prev) => prev.map((b) => (b.id === bookId ? updated : b)));
+        await refreshAnalytics();
+        pushToast("Kitob ma'lumotlari saqlandi.", 'success');
+      } catch (err) {
+        const msg =
+          err instanceof ApiError ? err.detail : "Kitob ma'lumotlarini saqlab bo'lmadi.";
+        pushToast(msg, 'error');
+      }
+    },
+    [pushToast, refreshAnalytics]
+  );
+
+  const deleteBook = useCallback(
+    async (bookId: string) => {
+      const target = books.find((b) => b.id === bookId);
+      try {
+        await deleteShelfBook(bookId);
+        setBooks((prev) => prev.filter((b) => b.id !== bookId));
+        setReadingLogs((prev) => prev.filter((l) => l.bookId !== bookId));
+        await refreshAnalytics();
+        pushToast(target ? `"${target.title}" javondan o'chirildi.` : "Kitob o'chirildi.", 'info');
+      } catch (err) {
+        const msg = err instanceof ApiError ? err.detail : "Kitobni o'chirib bo'lmadi.";
+        pushToast(msg, 'error');
+      }
+    },
+    [books, pushToast, refreshAnalytics]
+  );
+
+  const logPages = useCallback(
+    async (bookId: string, pages: number): Promise<LogPagesResult> => {
+      const book = books.find((b) => b.id === bookId);
+      if (!book || pages <= 0) {
+        return { added: 0, reachedBookEnd: false, metDailyGoalNow: false };
+      }
+
+      const remaining = Math.max(0, book.totalPages - book.currentPage);
+      if (remaining === 0) {
+        pushToast(
+          "Kitobning barcha betlari o'qib bo'lingan! 'Tugatdim' tugmasini bosing.",
+          'info'
+        );
+        return { added: 0, reachedBookEnd: true, metDailyGoalNow: false };
+      }
+
+      const actualAdded = Math.min(remaining, Math.round(pages));
+      const today = getLocalDateString();
+      const prevTodayTotal = todayPages;
+
+      try {
+        const res = await logShelfBookPages(bookId, {
+          pages_read: actualAdded,
+          format: book.format,
+          log_date: today,
+        });
+
+        const updatedBook = mapApiUserBookToBook(res.user_book);
+        const newLog = mapApiReadingLogToReadingLog(res.log);
+
+        setBooks((prev) => prev.map((b) => (b.id === bookId ? updatedBook : b)));
+        setReadingLogs((prev) => [...prev, newLog]);
+        setAnalyticsSummary((prev) =>
+          prev
+            ? {
+                ...prev,
+                today_pages: res.today_pages,
+                current_streak: res.current_streak,
+                daily_goal: res.daily_goal,
+              }
+            : prev
+        );
+        void refreshAnalytics();
+
+        const metDailyGoalNow = prevTodayTotal < res.daily_goal && res.goal_reached;
+        if (metDailyGoalNow) {
+          pushToast(`${actualAdded} bet qo'shildi! Kunlik maqsad bajarildi.`, 'success');
+        } else {
+          pushToast(
+            `${actualAdded} bet qo'shildi! (Bugun: ${res.today_pages} / ${res.daily_goal} bet)`,
+            'success'
+          );
+        }
+
+        return {
+          added: actualAdded,
+          reachedBookEnd: res.current_page >= res.total_pages,
+          metDailyGoalNow,
+        };
+      } catch (err) {
+        const msg = err instanceof ApiError ? err.detail : "Betlarni saqlashda xatolik yuz berdi.";
+        pushToast(msg, 'error');
+        return { added: 0, reachedBookEnd: false, metDailyGoalNow: false };
+      }
+    },
+    [books, todayPages, pushToast, refreshAnalytics]
+  );
+
+  const completeBook = useCallback(
+    async (bookId: string, payload: CompleteBookPayload) => {
+      const book = books.find((b) => b.id === bookId);
+      if (!book) return;
+
+      const today = getLocalDateString();
+      const remaining = Math.max(0, book.totalPages - book.currentPage);
+
+      try {
+        if (payload.logRemainingPages && remaining > 0) {
+          const logRes = await logShelfBookPages(bookId, {
+            pages_read: remaining,
+            format: book.format,
+            log_date: today,
+          });
+          setReadingLogs((prev) => [...prev, mapApiReadingLogToReadingLog(logRes.log)]);
+        }
+
+        const updated = await updateShelfBook(bookId, {
+          status: 'completed',
+          current_page: book.totalPages,
+          rating: payload.rating,
+          notes: payload.notes !== undefined ? payload.notes : book.notes,
+          reread_on_paper: payload.rereadOnPaper,
+          completed_at: today,
+          started_at: book.startedAt ?? today,
+          reserve_category: null,
+        });
+
+        setBooks((prev) => prev.map((b) => (b.id === bookId ? updated : b)));
+        await refreshAnalytics();
+        pushToast(
+          `Tabriklaymiz! "${book.title}" o'qilgan kitoblar javoniga o'tkazildi.`,
+          'success'
+        );
+      } catch (err) {
+        const msg =
+          err instanceof ApiError ? err.detail : "Kitobni yakunlashda xatolik yuz berdi.";
+        pushToast(msg, 'error');
+      }
+    },
+    [books, pushToast, refreshAnalytics]
+  );
+
+  const startReading = useCallback(
+    async (bookId: string, track?: BookTrack) => {
+      const book = books.find((b) => b.id === bookId);
+      if (!book) return;
+      const today = getLocalDateString();
+
+      try {
+        const updated = await updateShelfBook(bookId, {
+          status: 'reading',
+          track: track ?? book.track ?? 'main',
+          started_at: book.startedAt ?? today,
+          completed_at: null,
+          reserve_category: null,
+          current_page: book.status === 'completed' ? 0 : book.currentPage,
+        });
+        setBooks((prev) => prev.map((b) => (b.id === bookId ? updated : b)));
+        await refreshAnalytics();
+        pushToast(`"${book.title}" mutolaasi boshlandi!`, 'success');
+      } catch (err) {
+        const msg = err instanceof ApiError ? err.detail : "Holatni yangilab bo'lmadi.";
+        pushToast(msg, 'error');
+      }
+    },
+    [books, pushToast, refreshAnalytics]
+  );
+
+  const moveToPlan = useCallback(
+    async (bookId: string, quarter: Quarter) => {
+      const book = books.find((b) => b.id === bookId);
+      if (!book) return;
+
+      const sameQuarter = books.filter(
+        (b) => b.status === 'want_to_read' && b.quarter === quarter
+      );
+      const maxOrder = sameQuarter.reduce((max, b) => Math.max(max, b.priorityOrder ?? 0), 0);
+
+      try {
+        const updated = await updateShelfBook(bookId, {
+          status: 'want_to_read',
+          quarter,
+          reserve_category: null,
+          track: book.track ?? 'main',
+          priority_order: maxOrder + 1,
+        });
+        setBooks((prev) => prev.map((b) => (b.id === bookId ? updated : b)));
+        await refreshAnalytics();
+        pushToast(`"${book.title}" ${QUARTER_LABELS[quarter]} rejasiga ko'chirildi.`, 'success');
+      } catch (err) {
+        const msg = err instanceof ApiError ? err.detail : "Rejaga ko'chirib bo'lmadi.";
+        pushToast(msg, 'error');
+      }
+    },
+    [books, pushToast, refreshAnalytics]
+  );
+
+  const reorderPlanBook = useCallback(
+    async (bookId: string, direction: 'up' | 'down') => {
+      const target = books.find((b) => b.id === bookId);
+      if (!target || target.status !== 'want_to_read' || !target.quarter) return;
+
+      const quarterBooks = books
+        .filter((b) => b.status === 'want_to_read' && b.quarter === target.quarter)
+        .sort((a, b) => (a.priorityOrder ?? 999) - (b.priorityOrder ?? 999));
+
+      const idx = quarterBooks.findIndex((b) => b.id === bookId);
+      const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (idx === -1 || swapIdx < 0 || swapIdx >= quarterBooks.length) return;
+
+      const reordered = [...quarterBooks];
+      const temp = reordered[idx];
+      reordered[idx] = reordered[swapIdx];
+      reordered[swapIdx] = temp;
+
+      const orderMap = new Map<string, number>();
+      reordered.forEach((b, i) => orderMap.set(b.id, i + 1));
+
+      // Optimistic local update
+      setBooks((prev) =>
+        prev.map((b) => (orderMap.has(b.id) ? { ...b, priorityOrder: orderMap.get(b.id) } : b))
+      );
+
+      // Persist changed priority orders in parallel
+      const changedBooks = reordered.filter(
+        (b) => b.priorityOrder !== orderMap.get(b.id)
+      );
+      try {
+        await Promise.all(
+          changedBooks.map((b) =>
+            updateShelfBook(b.id, { priority_order: orderMap.get(b.id) ?? 1 })
+          )
+        );
+      } catch {
+        await loadUserLibrary();
+      }
+    },
+    [books, loadUserLibrary]
+  );
+
+  const changeBookQuarter = useCallback(
+    async (bookId: string, quarter: Quarter) => {
+      const sameQuarter = books.filter(
+        (b) => b.status === 'want_to_read' && b.quarter === quarter && b.id !== bookId
+      );
+      const maxOrder = sameQuarter.reduce((max, b) => Math.max(max, b.priorityOrder ?? 0), 0);
+
+      try {
+        const updated = await updateShelfBook(bookId, {
+          quarter,
+          priority_order: maxOrder + 1,
+        });
+        setBooks((prev) => prev.map((b) => (b.id === bookId ? updated : b)));
+        await refreshAnalytics();
+        pushToast(`Kitob ${QUARTER_LABELS[quarter]}ga ko'chirildi.`, 'info');
+      } catch (err) {
+        const msg = err instanceof ApiError ? err.detail : "Chorakni o'zgartirib bo'lmadi.";
+        pushToast(msg, 'error');
+      }
+    },
+    [books, pushToast, refreshAnalytics]
+  );
+
+  const addQuote = useCallback(
+    async (bookId: string, quote: string) => {
+      const cleaned = quote.trim();
+      if (!cleaned) return;
+
+      try {
+        const created = await addShelfBookQuote(bookId, cleaned);
+        setBooks((prev) =>
+          prev.map((b) =>
+            b.id === bookId
+              ? {
+                  ...b,
+                  quotes: [...b.quotes, created.content],
+                  quoteItems: [
+                    ...(b.quoteItems ?? []),
+                    { id: created.id, content: created.content, pageNumber: created.page_number },
+                  ],
+                }
+              : b
+          )
+        );
+        pushToast("Iqtibos saqlandi.", 'success');
+      } catch (err) {
+        const msg = err instanceof ApiError ? err.detail : "Iqtibosni saqlab bo'lmadi.";
+        pushToast(msg, 'error');
+      }
+    },
+    [pushToast]
+  );
+
+  const removeQuote = useCallback(
+    async (bookId: string, quoteIndex: number) => {
+      const book = books.find((b) => b.id === bookId);
+      const quoteItem = book?.quoteItems?.[quoteIndex];
+      if (!quoteItem) return;
+
+      try {
+        await deleteShelfBookQuote(quoteItem.id);
+        setBooks((prev) =>
+          prev.map((b) =>
+            b.id === bookId
+              ? {
+                  ...b,
+                  quotes: b.quotes.filter((_, idx) => idx !== quoteIndex),
+                  quoteItems: (b.quoteItems ?? []).filter((_, idx) => idx !== quoteIndex),
+                }
+              : b
+          )
+        );
+        pushToast("Iqtibos o'chirildi.", 'info');
+      } catch (err) {
+        const msg = err instanceof ApiError ? err.detail : "Iqtibosni o'chirib bo'lmadi.";
+        pushToast(msg, 'error');
+      }
+    },
+    [books, pushToast]
+  );
+
+  const toggleRereadOnPaper = useCallback(
+    async (bookId: string) => {
+      const target = books.find((b) => b.id === bookId);
+      if (!target) return;
+      const nextVal = !target.rereadOnPaper;
+
+      try {
+        const updated = await updateShelfBook(bookId, { reread_on_paper: nextVal });
+        setBooks((prev) => prev.map((b) => (b.id === bookId ? updated : b)));
+        pushToast(
+          nextVal
+            ? "Qog'ozda qayta o'qish belgisi yoqildi."
+            : "Qog'ozda qayta o'qish belgisi olib tashlandi.",
+          'info'
+        );
+      } catch (err) {
+        const msg = err instanceof ApiError ? err.detail : "Belgisini yangilab bo'lmadi.";
+        pushToast(msg, 'error');
+      }
+    },
+    [books, pushToast]
+  );
+
+  const exportBackupJson = useCallback(() => {
+    const today = getLocalDateString();
+    const payload = {
+      version: 2,
+      theme,
+      dailyGoal,
+      books,
+      readingLogs,
+      exportedAt: new Date().toISOString(),
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `shaxsiy-kutubxona-zaxira-${today}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    pushToast("Ma'lumotlar JSON zaxira fayli sifatida yuklab olindi.", 'success');
+  }, [books, readingLogs, dailyGoal, theme, pushToast]);
+
+  const importBackupJson = useCallback(
+    async (rawJson: string): Promise<ImportResult> => {
+      try {
+        const parsed = JSON.parse(rawJson) as {
+          books?: Array<Partial<Book>>;
+          dailyGoal?: number;
+        };
+        if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.books)) {
+          const error = "Noto'g'ri fayl tuzilmasi: kitoblar ro'yxati topilmadi.";
+          pushToast(error, 'error');
+          return { ok: false, error };
+        }
+
+        const items = parsed.books.map((b, i) => mapBookToBulkImportItem(b, i));
+        if (items.length === 0) {
+          pushToast("Import qilinadigan kitob topilmadi.", 'info');
+          return { ok: true };
+        }
+
+        const res = await bulkImportShelves(items);
+        if (typeof parsed.dailyGoal === 'number' && parsed.dailyGoal >= 5 && parsed.dailyGoal <= 500) {
+          const updatedUser = await updateUserDailyGoal(Math.round(parsed.dailyGoal));
+          setUser(updatedUser);
+        }
+
+        setOnboardingDismissed(true);
+        await loadUserLibrary();
+        pushToast(
+          `Zaxira nusxa yuklandi: ${res.importedCount} ta yangi kitob qo'shildi (${res.skippedCount} tasi allaqachon mavjud edi).`,
+          'success'
+        );
+        return { ok: true };
+      } catch (err) {
+        const error =
+          err instanceof ApiError
+            ? err.detail
+            : "JSON faylni o'qishda xatolik yuz berdi. Fayl buzilmaganligini tekshiring.";
+        pushToast(error, 'error');
+        return { ok: false, error };
+      }
+    },
+    [loadUserLibrary, pushToast]
+  );
+
+  const resetToSeedData = useCallback(async () => {
+    await importStarterPlan();
+  }, [importStarterPlan]);
+
+  const showOnboarding = Boolean(user && !shelfLoading && books.length === 0 && !onboardingDismissed);
+
+  const value: LibraryContextValue = {
+    user,
+    authLoading,
+    authError,
+    shelfLoading,
+    importingStarter,
+    showOnboarding,
+    books,
+    readingLogs,
+    analyticsSummary,
+    theme,
+    dailyGoal,
+    todayStr,
+    todayPages,
+    streakDays,
+    toasts,
+    toggleTheme,
+    clearAuthError,
+    loginWithGoogleCredential,
+    logout,
+    startEmptyShelf,
+    importStarterPlan,
+    setDailyGoal,
+    addBook,
+    updateBook,
+    deleteBook,
+    logPages,
+    completeBook,
+    startReading,
+    moveToPlan,
+    reorderPlanBook,
+    changeBookQuarter,
+    addQuote,
+    removeQuote,
+    toggleRereadOnPaper,
+    exportBackupJson,
+    importBackupJson,
+    resetToSeedData,
+    pushToast,
+    dismissToast,
+  };
+
+  return React.createElement(LibraryContext.Provider, { value }, children);
+};
+
+export function useLibraryStore(): LibraryContextValue {
+  const ctx = useContext(LibraryContext);
+  if (!ctx) {
+    throw new Error('useLibraryStore must be used within LibraryProvider');
+  }
+  return ctx;
+}

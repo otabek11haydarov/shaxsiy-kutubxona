@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+backend/.venv/
+backend/venv/
+
+# Build & deployment outputs
+dist/
+coverage/
+.vercel/
+
+# Environment secrets (NEVER commit)
+.env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+
+# Logs & OS / Editor files
+*.log
+.DS_Store
+Thumbs.db

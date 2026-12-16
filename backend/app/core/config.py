@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+import os
+from functools import lru_cache
+from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+ENV_FILE_PATH = BACKEND_DIR / ".env"
+
+
+def normalize_async_database_url(raw_url: str) -> str:
+    """Ensure PostgreSQL URI uses the asyncpg driver and strips unsupported PgBouncer query args."""
+    cleaned = raw_url.strip()
+    if not cleaned:
+        return ""
+    if cleaned.startswith("postgres://"):
+        cleaned = "postgresql+asyncpg://" + cleaned[len("postgres://") :]
+    elif cleaned.startswith("postgresql://"):
+        cleaned = "postgresql+asyncpg://" + cleaned[len("postgresql://") :]
+
+    parts = urlsplit(cleaned)
+    if parts.query:
+        filtered_params = [
+            (k, v)
+            for k, v in parse_qsl(parts.query, keep_blank_values=True)
+            if k.lower() not in {"pgbouncer", "connection_limit"}
+        ]
+        cleaned = urlunsplit(
+            (parts.scheme, parts.netloc, parts.path, urlencode(filtered_params), parts.fragment)
+        )
+    return cleaned
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=str(ENV_FILE_PATH),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    database_url: str = ""
+    supabase_url: str = ""
+    supabase_service_role_key: str = ""
+    supabase_storage_bucket: str = "book-covers"
+    cors_origins: str = (
+        "http://localhost:5173,http://localhost:5174,"
+        "http://127.0.0.1:5173,http://127.0.0.1:5174"
+    )
+
+    # Stage 2: Google OAuth 2.0 & HttpOnly Cookie JWT Authentication
+    google_client_id: str = ""
+    jwt_secret_key: str = ""
+    jwt_algorithm: str = "HS256"
+    jwt_expire_days: int = 7
+    allow_only_gmail: bool = True
+    cookie_secure: bool = False
+
+    @property
+    def async_database_url(self) -> str:
+        return normalize_async_database_url(self.database_url)
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        origins = [
+            origin.strip()
+            for origin in self.cors_origins.split(",")
+            if origin.strip() and origin.strip() != "*"
+        ]
+        for env_key in ("VERCEL_URL", "VERCEL_PROJECT_PRODUCTION_URL"):
+            host = os.getenv(env_key, "").strip().removeprefix("https://").removeprefix("http://")
+            if host:
+                url = f"https://{host}"
+                if url not in origins:
+                    origins.append(url)
+        return origins
+
+    @property
+    def effective_cookie_secure(self) -> bool:
+        return self.cookie_secure or os.getenv("VERCEL") == "1"
+
+    @property
+    def has_google_oauth_config(self) -> bool:
+        cid = self.google_client_id.strip()
+        return bool(cid) and "<your-" not in cid and "[YOUR-" not in cid
+
+    @property
+    def has_database_config(self) -> bool:
+        url = self.database_url.strip()
+        return bool(url) and "[YOUR-" not in url
+
+    @property
+    def has_supabase_storage_config(self) -> bool:
+        return (
+            bool(self.supabase_url.strip())
+            and "[YOUR-" not in self.supabase_url
+            and bool(self.supabase_service_role_key.strip())
+            and self.supabase_service_role_key.strip() != "your-service-role-secret-key"
+        )
+
+    @property
+    def is_fully_configured(self) -> bool:
+        return self.has_database_config and self.has_supabase_storage_config
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
