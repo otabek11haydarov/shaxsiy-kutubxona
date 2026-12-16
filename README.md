@@ -6,7 +6,7 @@ O'zbek tilidagi shaxsiy mutolaa kundaligi, yillik choraklik reja (Q1–Q4), glob
 - **Frontend:** React 18, TypeScript, Vite, Tailwind CSS, Recharts, `@react-oauth/google`
 - **Backend:** FastAPI, SQLAlchemy 2.0 (async + `asyncpg`), Alembic, `google-auth`, `PyJWT` (`HttpOnly` cookie)
 - **Ma'lumotlar bazasi & Storage:** Supabase PostgreSQL 17 (`pg_trgm`) + Supabase Storage (`book-covers`)
-- **Deploy:** Vercel (Vite SPA + `api/index.py` Python Serverless Function bitta domenda)
+- **Deploy:** Frontend — Vercel (`vercel.json` orqali `/api/:path*` proxy), Backend — Render (`https://shaxsiy-kutubxona-api.onrender.com`)
 
 ## Mahalliy ishga tushirish (Local Dev)
 
@@ -31,19 +31,11 @@ npm run dev
 
 ## Vercel ga `main` branchdan yuklash (Deploy)
 
-Loyiha [vercel.json](./vercel.json), [api/index.py](./api/index.py) va ildiz [requirements.txt](./requirements.txt) orqali **frontend va FastAPI backendni bitta HTTPS domenda** ishlatishga tayyorlangan (bu `HttpOnly; SameSite=Lax; Secure` cookie sessiyasi barcha brauzerlarda muammosiz ishlashini ta'minlaydi).
+Backend Render da (`https://shaxsiy-kutubxona-api.onrender.com`) ishlaydi, [vercel.json](./vercel.json) esa barcha `/api/:path*` so'rovlarini birinchi tomon (same-origin) proxy sifatida Render ga yo'naltiradi — shu sabab `HttpOnly; Secure; SameSite=Lax` cookie sessiyasi barcha brauzerlarda (shu jumladan Safari/iOS) muammosiz ishlaydi.
 
 1. [vercel.com](https://vercel.com) → **Add New Project** → **`shaxsiy-kutubxona`** repozitoriyasini tanlang (`main` branch).
-2. **Environment Variables** bo'limiga quyidagilarni qo'shing (Production & Preview):
-   - `DATABASE_URL` — Supabase IPv4 Transaction Pooler URI (`:6543`)
-   - `SUPABASE_URL` — `https://<project-ref>.supabase.co`
-   - `SUPABASE_SERVICE_ROLE_KEY` — Supabase secret key
-   - `SUPABASE_STORAGE_BUCKET` — `book-covers`
-   - `GOOGLE_CLIENT_ID` — Google Cloud OAuth 2.0 Web Client ID
-   - `VITE_GOOGLE_CLIENT_ID` — Xuddi shu Google Cloud OAuth 2.0 Web Client ID
-   - `JWT_SECRET_KEY` — 64 belgili maxfiy hex kalit
-   - `ALLOW_ONLY_GMAIL` — `true`
-   - `COOKIE_SECURE` — `true` *(Vercel `VERCEL=1` muhitida avtomatik `Secure; HttpOnly; SameSite=Lax`, tashqi HTTPS FastAPI serverida `COOKIE_SECURE=true` bo'lganda esa avtomatik `Secure; HttpOnly; SameSite=None` ishlatiladi)*
-   - `CORS_ORIGINS` — `https://<loyihangiz>.vercel.app` *(`https://shaxsiy-kutubxona*.vercel.app` hamda `VERCEL_URL` / `VERCEL_PROJECT_PRODUCTION_URL` avtomatik ruxsat etilgan)*
-   - *(Eslatma: `VITE_API_URL` kiritilmasa, productionda avtomatik `/api/v1` ishlatiladi.)*
-3. **Deploy** bosing va tayyor bo'lgan `https://<loyiha>.vercel.app` manzilini **Google Cloud Console → Credentials → OAuth 2.0 Client ID → Authorized JavaScript origins** ro'yxatiga qo'shib saqlang.
+2. Vercel **Environment Variables** bo'limiga faqat quyidagini qo'shing:
+   - `VITE_GOOGLE_CLIENT_ID` — Google Cloud OAuth 2.0 Web Client ID
+   - *(Eslatma: `VITE_API_URL` qo'shish shart emas — productionda avtomatik `/api/v1` ishlatiladi va `vercel.json` uni Render ga uzatadi.)*
+3. Render backend **Environment Variables** da `COOKIE_SECURE=true`, `ALLOW_ONLY_GMAIL=true`, `GOOGLE_CLIENT_ID`, `JWT_SECRET_KEY`, `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET=book-covers` va `CORS_ORIGINS=https://<loyihangiz>.vercel.app` sozlangan bo'lishi kerak.
+4. Deploy tugagach, berilgan `https://<loyihangiz>.vercel.app` manzilini **Google Cloud Console → Credentials → OAuth 2.0 Client ID → Authorized JavaScript origins** ro'yxatiga qo'shib saqlang.

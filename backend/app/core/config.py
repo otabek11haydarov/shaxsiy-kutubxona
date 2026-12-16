@@ -103,6 +103,7 @@ class Settings(BaseSettings):
         return (
             self.cookie_secure
             or os.getenv("VERCEL") == "1"
+            or os.getenv("RENDER", "").lower() == "true"
             or self.effective_cookie_samesite == "none"
         )
 

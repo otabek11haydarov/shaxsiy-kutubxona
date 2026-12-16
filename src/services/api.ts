@@ -194,7 +194,7 @@ export async function createCatalogBook(
 ): Promise<CreateCatalogBookResult> {
   try {
     const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 8000);
+    const timer = window.setTimeout(() => controller.abort(), 25000);
     const res = await apiFetch('/books', {
       method: 'POST',
       signal: controller.signal,
