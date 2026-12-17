@@ -60,9 +60,11 @@ const AppShell: React.FC = () => {
   if (authLoading) {
     return (
       <div className="min-h-screen bg-app text-primary flex flex-col items-center justify-center gap-3">
-        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-accent/15 border border-accent/30 text-accent">
-          <Library className="h-6 w-6" />
-        </div>
+        <img
+          src="/logo.png"
+          alt="Shaxsiy Kutubxona"
+          className="h-14 w-14 rounded-2xl border border-accent/30 object-cover shadow-md"
+        />
         <div className="flex items-center gap-2 text-sm text-muted">
           <Loader2 className="h-4 w-4 animate-spin text-accent" />
           <span>Shaxsiy kutubxona yuklanmoqda...</span>

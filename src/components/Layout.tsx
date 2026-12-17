@@ -7,7 +7,6 @@ import {
   CalendarRange,
   CheckCircle2,
   Download,
-  Library,
   RotateCcw,
   Upload,
   X,
@@ -144,9 +143,11 @@ export const Layout: React.FC<LayoutProps> = ({
       <aside className="hidden md:flex md:w-64 lg:w-72 shrink-0 flex-col border-r border-line bg-surface sticky top-0 h-screen">
         {/* Editorial Library Emblem */}
         <div className="flex items-center gap-3 border-b border-line px-5 h-16">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent/15 border border-accent/30 text-accent shadow-sm">
-            <Library className="h-5 w-5" />
-          </div>
+          <img
+            src="/logo.png"
+            alt="Shaxsiy Kutubxona"
+            className="h-10 w-10 shrink-0 rounded-xl border border-accent/30 object-cover shadow-sm"
+          />
           <div className="min-w-0">
             <h1 className="font-serif text-lg font-bold tracking-tight text-primary truncate">
               Shaxsiy Kutubxona
@@ -245,7 +246,11 @@ export const Layout: React.FC<LayoutProps> = ({
         {/* Mobile quick backup bar */}
         <div className="flex md:hidden items-center justify-between border-b border-line bg-surface/60 px-4 py-2 text-xs">
           <span className="font-serif font-bold text-primary flex items-center gap-1.5">
-            <Library className="h-3.5 w-3.5 text-accent" />
+            <img
+              src="/logo.png"
+              alt=""
+              className="h-5 w-5 shrink-0 rounded-md border border-accent/30 object-cover"
+            />
             Shaxsiy Kutubxona
           </span>
           <div className="flex items-center gap-2">

@@ -3,7 +3,6 @@ import { GoogleLogin, CredentialResponse } from '@react-oauth/google';
 import {
   AlertCircle,
   BookOpen,
-  Library,
   Loader2,
   Moon,
   ShieldCheck,
@@ -65,9 +64,11 @@ export const LoginPage: React.FC = () => {
       {/* Minimal Header */}
       <header className="relative z-10 mx-auto flex w-full max-w-5xl items-center justify-between px-6 py-5">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent/15 border border-accent/30 text-accent shadow-sm">
-            <Library className="h-5 w-5" />
-          </div>
+          <img
+            src="/logo.png"
+            alt="Shaxsiy Kutubxona"
+            className="h-10 w-10 shrink-0 rounded-xl border border-accent/30 object-cover shadow-sm"
+          />
           <div>
             <span className="font-serif text-lg font-bold tracking-tight text-primary block leading-none">
               Shaxsiy Kutubxona
@@ -90,9 +91,11 @@ export const LoginPage: React.FC = () => {
       <main className="relative z-10 flex flex-1 items-center justify-center px-4 py-8">
         <div className="w-full max-w-md rounded-3xl border border-line bg-surface/95 p-7 sm:p-9 shadow-2xl backdrop-blur">
           <div className="text-center">
-            <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-accent/15 border border-accent/30 text-accent shadow-sm">
-              <BookOpen className="h-7 w-7" />
-            </div>
+            <img
+              src="/logo.png"
+              alt="Shaxsiy Kutubxona"
+              className="mx-auto mb-5 h-16 w-16 rounded-2xl border border-accent/35 object-cover shadow-lg"
+            />
 
             <p className="text-xs font-semibold uppercase tracking-widest text-accent">
               Shaxsiy mutolaa kabineti
