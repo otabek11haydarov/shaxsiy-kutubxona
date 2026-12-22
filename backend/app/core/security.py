@@ -261,6 +261,8 @@ async def get_current_user(
         )
 
     request.state.user_id = user.id
+    request.state.user_email = user.email
+    request.state.user_name = user.full_name
     request.state.session_jti = jti
 
     # Throttle last_seen_at writes to avoid write amplification on rapid requests

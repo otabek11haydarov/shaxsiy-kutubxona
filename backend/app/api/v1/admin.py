@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
@@ -16,7 +17,7 @@ from app.core.database import get_db
 from app.core.normalize import normalize_text
 from app.core.security import require_admin
 from app.models.catalog import Author, Book, BookAuthor, VerificationStatus
-from app.models.observability import AdminAuditLog, ErrorLog, UserSession
+from app.models.observability import AdminAuditLog, ErrorLog, RequestLog, UserSession
 from app.models.user_shelf import User, UserBook, UserRole
 from app.schemas.admin import (
     AdminAuditLogRead,
@@ -25,6 +26,7 @@ from app.schemas.admin import (
     AdminErrorLogRead,
     AdminErrorResolveRequest,
     AdminOverviewResponse,
+    AdminRequestLogRead,
     AdminSessionRead,
     AdminUserRead,
     AdminUserUpdateRequest,
@@ -506,7 +508,7 @@ async def admin_list_errors(
     db: AsyncSession = Depends(get_db),
 ) -> list[AdminErrorLogRead]:
     stmt = (
-        select(ErrorLog, User.email)
+        select(ErrorLog, User.email, User.full_name)
         .outerjoin(User, User.id == ErrorLog.user_id)
         .order_by(desc(ErrorLog.created_at))
         .limit(limit)
@@ -523,8 +525,11 @@ async def admin_list_errors(
             request_id=err.request_id,
             user_id=err.user_id,
             user_email=email,
+            user_name=full_name,
             method=err.method,
             path=err.path,
+            query_params=err.query_params,
+            request_summary=err.request_summary,
             status_code=err.status_code,
             error_type=err.error_type,
             message=err.message,
@@ -535,7 +540,7 @@ async def admin_list_errors(
             resolved=err.resolved,
             created_at=err.created_at,
         )
-        for err, email in rows
+        for err, email, full_name in rows
     ]
 
 
@@ -615,7 +620,7 @@ async def admin_resolve_error(
 ) -> AdminErrorLogRead:
     row = (
         await db.execute(
-            select(ErrorLog, User.email)
+            select(ErrorLog, User.email, User.full_name)
             .outerjoin(User, User.id == ErrorLog.user_id)
             .where(ErrorLog.id == error_id)
         )
@@ -623,7 +628,7 @@ async def admin_resolve_error(
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Xatolik qaydi topilmadi.")
 
-    err, email = row
+    err, email, full_name = row
     err.resolved = payload.resolved
     _record_audit(
         db,
@@ -641,8 +646,11 @@ async def admin_resolve_error(
         request_id=err.request_id,
         user_id=err.user_id,
         user_email=email,
+        user_name=full_name,
         method=err.method,
         path=err.path,
+        query_params=err.query_params,
+        request_summary=err.request_summary,
         status_code=err.status_code,
         error_type=err.error_type,
         message=err.message,
@@ -652,6 +660,153 @@ async def admin_resolve_error(
         duration_ms=err.duration_ms,
         resolved=err.resolved,
         created_at=err.created_at,
+    )
+
+
+def _apply_request_log_filters(
+    stmt,
+    *,
+    user_email: str | None,
+    method: str | None,
+    status_group: Literal["2xx", "4xx", "5xx"] | None,
+    path: str | None,
+):
+    if user_email and user_email.strip():
+        cleaned = user_email.strip()
+        if cleaned.lower() in {"anon", "anonim", "anonymous"}:
+            stmt = stmt.where(RequestLog.user_id.is_(None))
+        else:
+            pattern = f"%{cleaned}%"
+            stmt = stmt.where(
+                or_(RequestLog.user_email.ilike(pattern), RequestLog.user_name.ilike(pattern))
+            )
+    if method and method.strip():
+        stmt = stmt.where(RequestLog.method == method.strip().upper())
+    if status_group == "2xx":
+        stmt = stmt.where(RequestLog.status_code >= 200, RequestLog.status_code < 300)
+    elif status_group == "4xx":
+        stmt = stmt.where(RequestLog.status_code >= 400, RequestLog.status_code < 500)
+    elif status_group == "5xx":
+        stmt = stmt.where(RequestLog.status_code >= 500, RequestLog.status_code < 600)
+    if path and path.strip():
+        stmt = stmt.where(RequestLog.path.ilike(f"%{path.strip()}%"))
+    return stmt
+
+
+@router.get("/requests", response_model=list[AdminRequestLogRead])
+async def admin_list_requests(
+    user_email: str | None = Query(default=None),
+    method: str | None = Query(default=None),
+    status_group: Literal["2xx", "4xx", "5xx"] | None = Query(default=None),
+    path: str | None = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=500),
+    db: AsyncSession = Depends(get_db),
+) -> list[AdminRequestLogRead]:
+    stmt = select(RequestLog).order_by(desc(RequestLog.created_at)).limit(limit)
+    stmt = _apply_request_log_filters(
+        stmt,
+        user_email=user_email,
+        method=method,
+        status_group=status_group,
+        path=path,
+    )
+    rows = (await db.execute(stmt)).scalars().all()
+    return [
+        AdminRequestLogRead(
+            id=r.id,
+            request_id=r.request_id,
+            user_id=r.user_id,
+            user_email=r.user_email,
+            user_name=r.user_name,
+            method=r.method,
+            path=r.path,
+            query_params=r.query_params,
+            request_summary=r.request_summary,
+            status_code=r.status_code,
+            duration_ms=r.duration_ms,
+            ip_address=r.ip_address,
+            user_agent=r.user_agent,
+            created_at=r.created_at,
+        )
+        for r in rows
+    ]
+
+
+@router.get("/requests/export")
+async def admin_export_requests_csv(
+    user_email: str | None = Query(default=None),
+    method: str | None = Query(default=None),
+    status_group: Literal["2xx", "4xx", "5xx"] | None = Query(default=None),
+    path: str | None = Query(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> StreamingResponse:
+    stmt = select(RequestLog).order_by(desc(RequestLog.created_at)).limit(10000)
+    stmt = _apply_request_log_filters(
+        stmt,
+        user_email=user_email,
+        method=method,
+        status_group=status_group,
+        path=path,
+    )
+    rows = (await db.execute(stmt)).scalars().all()
+
+    def csv_generator():
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(
+            [
+                "id",
+                "created_at",
+                "request_id",
+                "user_id",
+                "user_name",
+                "user_email",
+                "method",
+                "path",
+                "query_params",
+                "request_summary",
+                "status_code",
+                "duration_ms",
+                "ip_address",
+                "user_agent",
+            ]
+        )
+        yield buf.getvalue()
+        buf.seek(0)
+        buf.truncate(0)
+
+        for r in rows:
+            summary_str = (
+                json.dumps(r.request_summary, ensure_ascii=False)
+                if r.request_summary is not None
+                else ""
+            )
+            writer.writerow(
+                [
+                    str(r.id),
+                    r.created_at.isoformat() if r.created_at else "",
+                    r.request_id,
+                    str(r.user_id) if r.user_id else "",
+                    r.user_name or "",
+                    r.user_email or "",
+                    r.method,
+                    r.path,
+                    r.query_params or "",
+                    summary_str,
+                    r.status_code,
+                    r.duration_ms,
+                    r.ip_address or "",
+                    r.user_agent or "",
+                ]
+            )
+            yield buf.getvalue()
+            buf.seek(0)
+            buf.truncate(0)
+
+    return StreamingResponse(
+        csv_generator(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="request_logs.csv"'},
     )
 
 

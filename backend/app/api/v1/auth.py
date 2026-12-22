@@ -100,6 +100,8 @@ async def google_login(
     await db.refresh(user)
 
     request.state.user_id = user.id
+    request.state.user_email = user.email
+    request.state.user_name = user.full_name
     request.state.session_jti = jti
 
     token = create_access_token(user.id, jti=jti)

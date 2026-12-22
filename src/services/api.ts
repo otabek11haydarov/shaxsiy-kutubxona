@@ -795,8 +795,11 @@ export interface AdminErrorLogItem {
   request_id: string;
   user_id: string | null;
   user_email: string | null;
+  user_name: string | null;
   method: string;
   path: string;
+  query_params: string | null;
+  request_summary: Record<string, unknown> | unknown[] | null;
   status_code: number;
   error_type: string;
   message: string;
@@ -805,6 +808,23 @@ export interface AdminErrorLogItem {
   user_agent: string | null;
   duration_ms: number | null;
   resolved: boolean;
+  created_at: string;
+}
+
+export interface AdminRequestLogItem {
+  id: string;
+  request_id: string;
+  user_id: string | null;
+  user_email: string | null;
+  user_name: string | null;
+  method: string;
+  path: string;
+  query_params: string | null;
+  request_summary: Record<string, unknown> | unknown[] | null;
+  status_code: number;
+  duration_ms: number;
+  ip_address: string | null;
+  user_agent: string | null;
   created_at: string;
 }
 
@@ -975,4 +995,58 @@ export async function fetchAdminAuditLogs(limit = 50): Promise<AdminAuditLogItem
     throw new ApiError(res.status, await extractErrorDetail(res, "Audit tarixini yuklab bo'lmadi."));
   }
   return (await res.json()) as AdminAuditLogItem[];
+}
+
+export interface AdminRequestLogFilters {
+  user_email?: string;
+  method?: string;
+  status_group?: '' | '2xx' | '4xx' | '5xx';
+  path?: string;
+  limit?: number;
+}
+
+export async function fetchAdminRequests(
+  params: AdminRequestLogFilters = {}
+): Promise<AdminRequestLogItem[]> {
+  const qs = new URLSearchParams();
+  if (params.user_email?.trim()) qs.set('user_email', params.user_email.trim());
+  if (params.method?.trim()) qs.set('method', params.method.trim().toUpperCase());
+  if (params.status_group) qs.set('status_group', params.status_group);
+  if (params.path?.trim()) qs.set('path', params.path.trim());
+  qs.set('limit', String(params.limit ?? 100));
+  const res = await apiFetch(`/admin/requests?${qs.toString()}`, { method: 'GET' });
+  if (!res.ok) {
+    throw new ApiError(
+      res.status,
+      await extractErrorDetail(res, "Foydalanuvchi so'rovlarini yuklab bo'lmadi.")
+    );
+  }
+  return (await res.json()) as AdminRequestLogItem[];
+}
+
+export async function downloadAdminRequestsCsv(
+  params: AdminRequestLogFilters = {}
+): Promise<void> {
+  const qs = new URLSearchParams();
+  if (params.user_email?.trim()) qs.set('user_email', params.user_email.trim());
+  if (params.method?.trim()) qs.set('method', params.method.trim().toUpperCase());
+  if (params.status_group) qs.set('status_group', params.status_group);
+  if (params.path?.trim()) qs.set('path', params.path.trim());
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await apiFetch(`/admin/requests/export${suffix}`, {
+    method: 'GET',
+    headers: { Accept: 'text/csv' },
+  });
+  if (!res.ok) {
+    throw new ApiError(res.status, await extractErrorDetail(res, "CSV faylni yuklab bo'lmadi."));
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'request_logs.csv';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
 }

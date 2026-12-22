@@ -11,7 +11,9 @@ import {
   Download,
   Edit3,
   FileWarning,
+  Globe,
   Laptop,
+  ListFilter,
   Loader2,
   RefreshCw,
   Search,
@@ -19,6 +21,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Trash2,
+  User,
   UserCheck,
   UserX,
   Users,
@@ -30,15 +33,18 @@ import {
   AdminBookItem,
   AdminErrorLogItem,
   AdminOverview,
+  AdminRequestLogItem,
   AdminSessionItem,
   AdminUserItem,
   ApiError,
   deleteAdminBook,
   downloadAdminErrorsCsv,
+  downloadAdminRequestsCsv,
   fetchAdminAuditLogs,
   fetchAdminBooks,
   fetchAdminErrors,
   fetchAdminOverview,
+  fetchAdminRequests,
   fetchAdminSessions,
   fetchAdminUsers,
   resolveAdminError,
@@ -48,7 +54,30 @@ import {
 } from '../services/api';
 import { useLibraryStore } from '../hooks/useLibraryStore';
 
-type AdminTab = 'overview' | 'books' | 'users' | 'sessions' | 'errors';
+type AdminTab = 'overview' | 'books' | 'users' | 'sessions' | 'requests' | 'errors';
+
+const UserIdentityBadge: React.FC<{
+  userName: string | null;
+  userEmail: string | null;
+  ipAddress: string | null;
+}> = ({ userName, userEmail, ipAddress }) => {
+  if (userEmail) {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/30 bg-accent/10 px-2.5 py-0.5 text-[11px] font-semibold text-accent">
+        <User className="h-3 w-3 shrink-0" />
+        <span>{userName ? `${userName} (${userEmail})` : userEmail}</span>
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-elevated px-2.5 py-0.5 text-[11px] font-medium text-muted">
+      <Globe className="h-3 w-3 shrink-0" />
+      <span>
+        Anonim / Tizim{ipAddress ? ` · ${ipAddress}` : ''}
+      </span>
+    </span>
+  );
+};
 
 const VERIFICATION_LABELS: Record<'verified' | 'pending' | 'rejected', string> = {
   verified: 'Tasdiqlangan',
@@ -107,7 +136,16 @@ export const AdminPage: React.FC = () => {
   const [activeSessionsOnly, setActiveSessionsOnly] = useState(true);
   const [sessionsList, setSessionsList] = useState<AdminSessionItem[]>([]);
 
-  // Tab 5: Errors & Audit Logs
+  // Tab 5: User Requests (request_logs)
+  const [reqUserFilter, setReqUserFilter] = useState('');
+  const [reqMethodFilter, setReqMethodFilter] = useState('');
+  const [reqStatusGroupFilter, setReqStatusGroupFilter] = useState<'' | '2xx' | '4xx' | '5xx'>('');
+  const [reqPathFilter, setReqPathFilter] = useState('');
+  const [requestsList, setRequestsList] = useState<AdminRequestLogItem[]>([]);
+  const [expandedRequestId, setExpandedRequestId] = useState<string | null>(null);
+  const [exportingReqCsv, setExportingReqCsv] = useState(false);
+
+  // Tab 6: Errors & Audit Logs
   const [errorStatusFilter, setErrorStatusFilter] = useState<'' | '500' | '400'>('');
   const [errorResolvedFilter, setErrorResolvedFilter] = useState<'all' | 'unresolved' | 'resolved'>('all');
   const [errorsList, setErrorsList] = useState<AdminErrorLogItem[]>([]);
@@ -140,6 +178,17 @@ export const AdminPage: React.FC = () => {
     setSessionsList(data);
   }, [activeSessionsOnly]);
 
+  const loadRequests = useCallback(async () => {
+    const data = await fetchAdminRequests({
+      user_email: reqUserFilter,
+      method: reqMethodFilter,
+      status_group: reqStatusGroupFilter,
+      path: reqPathFilter,
+      limit: 100,
+    });
+    setRequestsList(data);
+  }, [reqUserFilter, reqMethodFilter, reqStatusGroupFilter, reqPathFilter]);
+
   const loadErrorsAndAudit = useCallback(async () => {
     const [errs, audits] = await Promise.all([
       fetchAdminErrors({
@@ -171,6 +220,8 @@ export const AdminPage: React.FC = () => {
         await loadUsers();
       } else if (activeTab === 'sessions') {
         await loadSessions();
+      } else if (activeTab === 'requests') {
+        await loadRequests();
       } else if (activeTab === 'errors') {
         await loadErrorsAndAudit();
       }
@@ -180,7 +231,16 @@ export const AdminPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [activeTab, loadOverview, loadBooks, loadUsers, loadSessions, loadErrorsAndAudit, pushToast]);
+  }, [
+    activeTab,
+    loadOverview,
+    loadBooks,
+    loadUsers,
+    loadSessions,
+    loadRequests,
+    loadErrorsAndAudit,
+    pushToast,
+  ]);
 
   useEffect(() => {
     void refreshActiveTab();
@@ -315,6 +375,23 @@ export const AdminPage: React.FC = () => {
     }
   };
 
+  const handleExportRequestsCsv = async () => {
+    setExportingReqCsv(true);
+    try {
+      await downloadAdminRequestsCsv({
+        user_email: reqUserFilter,
+        method: reqMethodFilter,
+        status_group: reqStatusGroupFilter,
+        path: reqPathFilter,
+      });
+      pushToast("request_logs.csv fayli yuklab olindi.", 'success');
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.detail : "CSV yuklab bo'lmadi.", 'error');
+    } finally {
+      setExportingReqCsv(false);
+    }
+  };
+
   const tabs: Array<{
     id: AdminTab;
     label: string;
@@ -324,6 +401,7 @@ export const AdminPage: React.FC = () => {
     { id: 'books', label: 'Kitoblar moderatsiyasi', icon: BookCheck },
     { id: 'users', label: 'Foydalanuvchilar', icon: Users },
     { id: 'sessions', label: 'Sessiyalar', icon: Laptop },
+    { id: 'requests', label: "Foydalanuvchi so'rovlari", icon: ListFilter },
     { id: 'errors', label: 'Xatoliklar & Loglar', icon: FileWarning },
   ];
 
@@ -1008,7 +1086,180 @@ export const AdminPage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 5: Xatoliklar & Loglar */}
+      {/* TAB 5: Foydalanuvchi so'rovlari */}
+      {activeTab === 'requests' && (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-line bg-surface p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 flex-1">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted" />
+                <input
+                  type="text"
+                  aria-label="Gmail yoki ism bo'yicha filtr"
+                  value={reqUserFilter}
+                  onChange={(e) => setReqUserFilter(e.target.value)}
+                  placeholder="Gmail, ism yoki 'anonim'..."
+                  className="w-full rounded-xl border border-line bg-elevated pl-8 pr-3 py-2 text-xs text-primary focus:border-accent focus:outline-none"
+                />
+              </div>
+
+              <select
+                aria-label="HTTP metod filtri"
+                value={reqMethodFilter}
+                onChange={(e) => setReqMethodFilter(e.target.value)}
+                className="rounded-xl border border-line bg-elevated px-3 py-2 text-xs font-medium text-primary focus:border-accent focus:outline-none"
+              >
+                <option value="">Barcha metodlar</option>
+                <option value="GET">GET</option>
+                <option value="POST">POST</option>
+                <option value="PATCH">PATCH</option>
+                <option value="PUT">PUT</option>
+                <option value="DELETE">DELETE</option>
+              </select>
+
+              <select
+                aria-label="Status guruhi filtri"
+                value={reqStatusGroupFilter}
+                onChange={(e) =>
+                  setReqStatusGroupFilter(e.target.value as '' | '2xx' | '4xx' | '5xx')
+                }
+                className="rounded-xl border border-line bg-elevated px-3 py-2 text-xs font-medium text-primary focus:border-accent focus:outline-none"
+              >
+                <option value="">Barcha statuslar</option>
+                <option value="2xx">2xx (Muvaffaqiyatli)</option>
+                <option value="4xx">4xx (Mijoz xatoligi)</option>
+                <option value="5xx">5xx (Server xatoligi)</option>
+              </select>
+
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted" />
+                <input
+                  type="text"
+                  aria-label="Endpoint yo'li bo'yicha qidirish"
+                  value={reqPathFilter}
+                  onChange={(e) => setReqPathFilter(e.target.value)}
+                  placeholder="Yo'l (/api/v1/shelves...)"
+                  className="w-full rounded-xl border border-line bg-elevated pl-8 pr-3 py-2 text-xs text-primary focus:border-accent focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleExportRequestsCsv()}
+              disabled={exportingReqCsv}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-stone-950 transition hover:bg-accentHover disabled:opacity-50 shrink-0"
+            >
+              {exportingReqCsv ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
+              CSV yuklab olish
+            </button>
+          </div>
+
+          <div className="rounded-2xl border border-line bg-surface overflow-hidden">
+            <div className="divide-y divide-line">
+              {requestsList.map((req) => {
+                const isExpanded = expandedRequestId === req.id;
+                const hasDetails = Boolean(req.query_params || req.request_summary || req.user_agent);
+                const statusClass =
+                  req.status_code >= 500
+                    ? 'bg-red-500/15 text-red-400 border border-red-500/30'
+                    : req.status_code >= 400
+                      ? 'bg-amber-500/15 text-amber-500 border border-amber-500/30'
+                      : 'bg-emerald-500/15 text-emerald-500 border border-emerald-500/30';
+
+                return (
+                  <div key={req.id} className="p-4 space-y-2.5 hover:bg-elevated/20">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="space-y-1.5 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className={`rounded-md px-2 py-0.5 font-mono text-xs font-bold ${statusClass}`}>
+                            {req.status_code}
+                          </span>
+                          <span className="rounded-md bg-elevated px-2 py-0.5 font-mono text-[11px] font-bold text-primary">
+                            {req.method}
+                          </span>
+                          <span className="font-mono text-xs font-semibold text-primary break-all">
+                            {req.path}
+                          </span>
+                          <span className="text-[11px] text-muted tabular-nums">
+                            {req.duration_ms} ms
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <UserIdentityBadge
+                            userName={req.user_name}
+                            userEmail={req.user_email}
+                            ipAddress={req.ip_address}
+                          />
+                          <span className="text-[11px] text-muted tabular-nums">
+                            {formatDateTime(req.created_at)} · Req:{' '}
+                            <span className="font-mono">{req.request_id.slice(0, 8)}</span>
+                            {req.user_email && req.ip_address ? ` · IP: ${req.ip_address}` : ''}
+                          </span>
+                        </div>
+                      </div>
+
+                      {hasDetails && (
+                        <button
+                          type="button"
+                          onClick={() => setExpandedRequestId(isExpanded ? null : req.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-line bg-elevated px-2.5 py-1.5 text-xs font-medium text-muted hover:text-primary shrink-0"
+                        >
+                          Tafsilotlar
+                          {isExpanded ? (
+                            <ChevronUp className="h-3.5 w-3.5" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                      )}
+                    </div>
+
+                    {isExpanded && (
+                      <div className="rounded-xl border border-line bg-app p-3.5 space-y-2 text-[11px] font-mono text-muted">
+                        {req.query_params && (
+                          <div>
+                            <span className="text-accent font-semibold">Query:</span>{' '}
+                            <span className="break-all text-primary">{req.query_params}</span>
+                          </div>
+                        )}
+                        {req.request_summary && (
+                          <div>
+                            <span className="text-accent font-semibold block mb-1">
+                              So&apos;rov ma&apos;lumotlari (scrubbed):
+                            </span>
+                            <pre className="overflow-x-auto text-primary leading-relaxed">
+                              {JSON.stringify(req.request_summary, null, 2)}
+                            </pre>
+                          </div>
+                        )}
+                        {req.user_agent && (
+                          <div className="truncate">
+                            <span className="text-accent font-semibold">User-Agent:</span>{' '}
+                            <span>{req.user_agent}</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {requestsList.length === 0 && (
+                <div className="px-4 py-12 text-center text-sm text-muted">
+                  Tanlangan filtr bo&apos;yicha foydalanuvchi so&apos;rovlari topilmadi.
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 6: Xatoliklar & Loglar */}
       {activeTab === 'errors' && (
         <div className="space-y-6">
           <div className="rounded-2xl border border-line bg-surface p-4 flex flex-wrap items-center justify-between gap-3">
@@ -1057,10 +1308,13 @@ export const AdminPage: React.FC = () => {
             <div className="divide-y divide-line">
               {errorsList.map((err) => {
                 const isExpanded = expandedErrorId === err.id;
+                const hasExpandable = Boolean(
+                  err.stack_trace || err.query_params || err.request_summary
+                );
                 return (
                   <div key={err.id} className="p-4 space-y-2.5">
                     <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="space-y-1 min-w-0 flex-1">
+                      <div className="space-y-1.5 min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span
                             className={`rounded-md px-2 py-0.5 font-mono text-xs font-bold ${
@@ -1082,22 +1336,28 @@ export const AdminPage: React.FC = () => {
                           )}
                         </div>
                         <p className="text-xs sm:text-sm text-primary break-words">{err.message}</p>
-                        <p className="text-[11px] text-muted tabular-nums">
-                          {formatDateTime(err.created_at)} · Req:{' '}
-                          <span className="font-mono">{err.request_id.slice(0, 8)}</span>
-                          {err.user_email ? ` · ${err.user_email}` : ''}
-                          {err.ip_address ? ` · IP: ${err.ip_address}` : ''}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <UserIdentityBadge
+                            userName={err.user_name}
+                            userEmail={err.user_email}
+                            ipAddress={err.ip_address}
+                          />
+                          <span className="text-[11px] text-muted tabular-nums">
+                            {formatDateTime(err.created_at)} · Req:{' '}
+                            <span className="font-mono">{err.request_id.slice(0, 8)}</span>
+                            {err.user_email && err.ip_address ? ` · IP: ${err.ip_address}` : ''}
+                          </span>
+                        </div>
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
-                        {err.stack_trace && (
+                        {hasExpandable && (
                           <button
                             type="button"
                             onClick={() => setExpandedErrorId(isExpanded ? null : err.id)}
                             className="inline-flex items-center gap-1 rounded-lg border border-line bg-elevated px-2.5 py-1.5 text-xs font-medium text-muted hover:text-primary"
                           >
-                            Stack trace
+                            {err.stack_trace ? 'Tafsilot / Trace' : 'Tafsilotlar'}
                             {isExpanded ? (
                               <ChevronUp className="h-3.5 w-3.5" />
                             ) : (
@@ -1120,10 +1380,33 @@ export const AdminPage: React.FC = () => {
                       </div>
                     </div>
 
-                    {isExpanded && err.stack_trace && (
-                      <pre className="overflow-x-auto rounded-xl border border-line bg-app p-3.5 text-[11px] font-mono text-muted leading-relaxed">
-                        {err.stack_trace}
-                      </pre>
+                    {isExpanded && hasExpandable && (
+                      <div className="rounded-xl border border-line bg-app p-3.5 space-y-2.5 text-[11px] font-mono text-muted">
+                        {err.query_params && (
+                          <div>
+                            <span className="text-accent font-semibold">Query:</span>{' '}
+                            <span className="break-all text-primary">{err.query_params}</span>
+                          </div>
+                        )}
+                        {err.request_summary && (
+                          <div>
+                            <span className="text-accent font-semibold block mb-1">
+                              So&apos;rov ma&apos;lumotlari (scrubbed):
+                            </span>
+                            <pre className="overflow-x-auto text-primary leading-relaxed">
+                              {JSON.stringify(err.request_summary, null, 2)}
+                            </pre>
+                          </div>
+                        )}
+                        {err.stack_trace && (
+                          <div>
+                            <span className="text-accent font-semibold block mb-1">Stack trace:</span>
+                            <pre className="overflow-x-auto leading-relaxed">
+                              {err.stack_trace}
+                            </pre>
+                          </div>
+                        )}
+                      </div>
                     )}
                   </div>
                 );

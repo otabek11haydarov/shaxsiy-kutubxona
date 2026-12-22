@@ -8,13 +8,13 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 
 from app.core.config import get_settings
 from app.core.database import dispose_engine, get_session_factory
 from app.main import app
 from app.models.catalog import Book
-from app.models.observability import AdminAuditLog, ErrorLog, UserSession
+from app.models.observability import AdminAuditLog, ErrorLog, RequestLog, UserSession
 from app.models.user_shelf import User
 
 
@@ -31,48 +31,59 @@ async def configure_stage3_test_env(monkeypatch: pytest.MonkeyPatch):
     created_error_request_ids: list[str] = []
     created_error_paths: list[str] = []
 
-    yield {
-        "user_subs": created_user_subs,
-        "book_ids": created_book_ids,
-        "error_request_ids": created_error_request_ids,
-        "error_paths": created_error_paths,
-    }
+    try:
+        yield {
+            "user_subs": created_user_subs,
+            "book_ids": created_book_ids,
+            "error_request_ids": created_error_request_ids,
+            "error_paths": created_error_paths,
+        }
+    finally:
+        session_factory = get_session_factory()
+        async with session_factory() as db:
+            user_filter = or_(
+                User.google_sub.in_(created_user_subs) if created_user_subs else False,
+                User.email.ilike("pytest.%@gmail.com"),
+                User.google_sub.ilike("pytest-%"),
+            )
+            user_ids = list((await db.execute(select(User.id).where(user_filter))).scalars().all())
 
-    session_factory = get_session_factory()
-    async with session_factory() as db:
-        user_ids: list[uuid.UUID] = []
-        if created_user_subs:
-            user_ids = list(
-                (
-                    await db.execute(
-                        select(User.id).where(User.google_sub.in_(created_user_subs))
+            if user_ids:
+                await db.execute(
+                    delete(AdminAuditLog).where(AdminAuditLog.admin_user_id.in_(user_ids))
+                )
+                await db.execute(delete(RequestLog).where(RequestLog.user_id.in_(user_ids)))
+                await db.execute(delete(ErrorLog).where(ErrorLog.user_id.in_(user_ids)))
+                await db.execute(delete(UserSession).where(UserSession.user_id.in_(user_ids)))
+
+            await db.execute(
+                delete(RequestLog).where(
+                    or_(
+                        RequestLog.user_email.ilike("pytest.%@gmail.com"),
+                        RequestLog.user_agent.ilike("python-httpx%"),
                     )
                 )
-                .scalars()
-                .all()
             )
-
-        if user_ids:
             await db.execute(
-                delete(AdminAuditLog).where(AdminAuditLog.admin_user_id.in_(user_ids))
+                delete(ErrorLog).where(ErrorLog.user_agent.ilike("python-httpx%"))
             )
-            await db.execute(delete(ErrorLog).where(ErrorLog.user_id.in_(user_ids)))
-            await db.execute(delete(UserSession).where(UserSession.user_id.in_(user_ids)))
+            if created_error_request_ids:
+                await db.execute(
+                    delete(ErrorLog).where(ErrorLog.request_id.in_(created_error_request_ids))
+                )
+                await db.execute(
+                    delete(RequestLog).where(RequestLog.request_id.in_(created_error_request_ids))
+                )
+            if created_error_paths:
+                await db.execute(delete(ErrorLog).where(ErrorLog.path.in_(created_error_paths)))
+                await db.execute(delete(RequestLog).where(RequestLog.path.in_(created_error_paths)))
+            if created_book_ids:
+                await db.execute(delete(Book).where(Book.id.in_(created_book_ids)))
+            await db.execute(delete(User).where(user_filter))
+            await db.commit()
 
-        if created_error_request_ids:
-            await db.execute(
-                delete(ErrorLog).where(ErrorLog.request_id.in_(created_error_request_ids))
-            )
-        if created_error_paths:
-            await db.execute(delete(ErrorLog).where(ErrorLog.path.in_(created_error_paths)))
-        if created_book_ids:
-            await db.execute(delete(Book).where(Book.id.in_(created_book_ids)))
-        if created_user_subs:
-            await db.execute(delete(User).where(User.google_sub.in_(created_user_subs)))
-        await db.commit()
-
-    await dispose_engine()
-    get_settings.cache_clear()
+        await dispose_engine()
+        get_settings.cache_clear()
 
 
 def _make_client() -> httpx.AsyncClient:
@@ -119,6 +130,8 @@ async def test_non_admin_forbidden_on_admin_endpoints(configure_stage3_test_env)
             "/api/v1/admin/books",
             "/api/v1/admin/users",
             "/api/v1/admin/sessions",
+            "/api/v1/admin/requests",
+            "/api/v1/admin/requests/export",
             "/api/v1/admin/errors",
             "/api/v1/admin/errors/export",
             "/api/v1/admin/audit-logs",
@@ -439,3 +452,102 @@ async def test_bootstrap_single_request_and_gzip(configure_stage3_test_env):
         assert len(boot_data["logs"]) == 1
         assert boot_data["summary"]["today_pages"] == 20
         assert boot_data["summary"]["yearly_plan_read_pages"] == 40
+
+
+async def test_root_health_and_per_user_request_logs_and_csv_export(
+    configure_stage3_test_env, monkeypatch: pytest.MonkeyPatch
+):
+    admin_sub = f"pytest-s3-adm-req-{uuid.uuid4().hex[:8]}"
+    admin_email = f"pytest.s3.adm.req.{uuid.uuid4().hex[:6]}@gmail.com"
+    configure_stage3_test_env["user_subs"].append(admin_sub)
+
+    monkeypatch.setenv("ADMIN_EMAILS", admin_email)
+    get_settings.cache_clear()
+
+    async with _make_client() as client:
+        # 1. GET / and HEAD / return 200 OK without logging 404 errors
+        root_get = await client.get("/")
+        assert root_get.status_code == 200
+        assert root_get.json() == {"service": "Shaxsiy Kutubxona API", "status": "ok"}
+        root_head = await client.head("/")
+        assert root_head.status_code == 200
+
+        # 2. Login via Google (credential must be redacted in request_summary!)
+        login_resp = await _login_google(
+            client, sub=admin_sub, email=admin_email, name="Request Logger Admin"
+        )
+        assert login_resp.status_code == 200
+
+        # 3. Authenticated PATCH /api/v1/auth/me with JSON payload + GET /api/v1/health (skipped)
+        patch_resp = await client.patch("/api/v1/auth/me?source=dashboard", json={"daily_page_goal": 25})
+        assert patch_resp.status_code == 200
+        health_resp = await client.get("/api/v1/health")
+        assert health_resp.status_code == 200
+
+        # 4. Query /api/v1/admin/requests with filters
+        reqs_resp = await client.get(
+            "/api/v1/admin/requests",
+            params={
+                "user_email": admin_email,
+                "method": "PATCH",
+                "status_group": "2xx",
+                "path": "/api/v1/auth/me",
+            },
+        )
+        assert reqs_resp.status_code == 200
+        reqs = reqs_resp.json()
+        assert len(reqs) >= 1
+        entry = reqs[0]
+        assert entry["user_email"] == admin_email
+        assert entry["user_name"] == "Request Logger Admin"
+        assert entry["method"] == "PATCH"
+        assert entry["path"] == "/api/v1/auth/me"
+        assert entry["query_params"] == "source=dashboard"
+        assert entry["request_summary"] == {"daily_page_goal": 25}
+        assert entry["status_code"] == 200
+
+        # Verify credential was scrubbed in POST /api/v1/auth/google request_summary
+        login_reqs = (
+            await client.get(
+                "/api/v1/admin/requests",
+                params={"user_email": admin_email, "method": "POST", "path": "/api/v1/auth/google"},
+            )
+        ).json()
+        assert len(login_reqs) >= 1
+        assert login_reqs[0]["request_summary"] == {"credential": "[REDACTED]"}
+
+        # Verify skipped paths (health, admin/requests, admin/errors) were NOT logged
+        all_reqs = (
+            await client.get("/api/v1/admin/requests", params={"limit": 100})
+        ).json()
+        logged_get_paths = {r["path"] for r in all_reqs if r["method"] == "GET"}
+        assert "/api/v1/health" not in logged_get_paths
+        assert "/api/v1/admin/requests" not in logged_get_paths
+        assert "/api/v1/admin/errors" not in logged_get_paths
+
+        # 5. Export request_logs.csv
+        csv_resp = await client.get(
+            "/api/v1/admin/requests/export",
+            params={"user_email": admin_email, "method": "PATCH"},
+        )
+        assert csv_resp.status_code == 200
+        assert 'filename="request_logs.csv"' in csv_resp.headers.get("content-disposition", "")
+        rows = list(csv.reader(io.StringIO(csv_resp.text)))
+        assert rows[0] == [
+            "id",
+            "created_at",
+            "request_id",
+            "user_id",
+            "user_name",
+            "user_email",
+            "method",
+            "path",
+            "query_params",
+            "request_summary",
+            "status_code",
+            "duration_ms",
+            "ip_address",
+            "user_agent",
+        ]
+        assert any(r[5] == admin_email and r[7] == "/api/v1/auth/me" for r in rows[1:])
+

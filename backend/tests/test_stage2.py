@@ -6,12 +6,13 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 
 from app.core.config import get_settings
 from app.core.database import dispose_engine, get_session_factory
 from app.main import app
 from app.models.catalog import Book
+from app.models.observability import AdminAuditLog, ErrorLog, RequestLog, UserSession
 from app.models.user_shelf import User
 
 
@@ -26,21 +27,46 @@ async def configure_test_env(monkeypatch: pytest.MonkeyPatch):
     created_user_subs: list[str] = []
     created_book_ids: list[uuid.UUID] = []
 
-    yield {
-        "user_subs": created_user_subs,
-        "book_ids": created_book_ids,
-    }
+    try:
+        yield {
+            "user_subs": created_user_subs,
+            "book_ids": created_book_ids,
+        }
+    finally:
+        # Guaranteed cleanup of all temporary pytest.*@gmail.com users, books, and logs
+        session_factory = get_session_factory()
+        async with session_factory() as db:
+            user_filter = or_(
+                User.google_sub.in_(created_user_subs) if created_user_subs else False,
+                User.email.ilike("pytest.%@gmail.com"),
+                User.google_sub.ilike("pytest-%"),
+            )
+            user_ids = list((await db.execute(select(User.id).where(user_filter))).scalars().all())
+            if user_ids:
+                await db.execute(
+                    delete(AdminAuditLog).where(AdminAuditLog.admin_user_id.in_(user_ids))
+                )
+                await db.execute(delete(RequestLog).where(RequestLog.user_id.in_(user_ids)))
+                await db.execute(delete(ErrorLog).where(ErrorLog.user_id.in_(user_ids)))
+                await db.execute(delete(UserSession).where(UserSession.user_id.in_(user_ids)))
 
-    # Cleanup all temporary test rows from Supabase PostgreSQL
-    session_factory = get_session_factory()
-    async with session_factory() as db:
-        if created_user_subs:
-            await db.execute(delete(User).where(User.google_sub.in_(created_user_subs)))
-        if created_book_ids:
-            await db.execute(delete(Book).where(Book.id.in_(created_book_ids)))
-        await db.commit()
-    await dispose_engine()
-    get_settings.cache_clear()
+            await db.execute(
+                delete(RequestLog).where(
+                    or_(
+                        RequestLog.user_email.ilike("pytest.%@gmail.com"),
+                        RequestLog.user_agent.ilike("python-httpx%"),
+                    )
+                )
+            )
+            await db.execute(
+                delete(ErrorLog).where(ErrorLog.user_agent.ilike("python-httpx%"))
+            )
+            if created_book_ids:
+                await db.execute(delete(Book).where(Book.id.in_(created_book_ids)))
+            await db.execute(delete(User).where(user_filter))
+            await db.commit()
+        await dispose_engine()
+        get_settings.cache_clear()
 
 
 def _make_client() -> httpx.AsyncClient:

@@ -425,6 +425,42 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
           },
         ]);
       }
+      if (url.includes('/admin/requests')) {
+        return jsonResponse([
+          {
+            id: 'req-log-1',
+            request_id: 'req-aaa11111',
+            user_id: adminUser.id,
+            user_email: adminUser.email,
+            user_name: adminUser.full_name,
+            method: 'POST',
+            path: '/api/v1/shelves/ub-1/log-pages',
+            query_params: null,
+            request_summary: { pages_read: 20, format: 'paper' },
+            status_code: 200,
+            duration_ms: 35,
+            ip_address: '127.0.0.1',
+            user_agent: 'Chrome',
+            created_at: new Date().toISOString(),
+          },
+          {
+            id: 'req-log-2',
+            request_id: 'req-bbb22222',
+            user_id: null,
+            user_email: null,
+            user_name: null,
+            method: 'GET',
+            path: '/api/v1/books/search',
+            query_params: 'q=otkan',
+            request_summary: null,
+            status_code: 200,
+            duration_ms: 18,
+            ip_address: '10.0.0.5',
+            user_agent: 'Safari',
+            created_at: new Date().toISOString(),
+          },
+        ]);
+      }
       if (url.includes('/admin/errors')) {
         return jsonResponse([
           {
@@ -432,8 +468,11 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
             request_id: 'req-12345678',
             user_id: adminUser.id,
             user_email: adminUser.email,
+            user_name: adminUser.full_name,
             method: 'POST',
             path: '/api/v1/shelves/123/log-pages',
+            query_params: 'source=card',
+            request_summary: { pages_read: 20 },
             status_code: 500,
             error_type: 'RuntimeError',
             message: 'Test xatoligi',
@@ -485,9 +524,21 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
     await user.click(screen.getByRole('tab', { name: /Sessiyalar/i }));
     expect(await screen.findByText('Chrome · Windows')).toBeInTheDocument();
 
-    // Tab 5: Xatoliklar & Loglar
+    // Tab 5: Foydalanuvchi so'rovlari
+    await user.click(screen.getByRole('tab', { name: /Foydalanuvchi so'rovlari/i }));
+    expect(await screen.findByText('/api/v1/shelves/ub-1/log-pages')).toBeInTheDocument();
+    expect(
+      screen.getByText(`${adminUser.full_name} (${adminUser.email})`)
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Anonim \/ Tizim · 10\.0\.0\.5/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /CSV yuklab olish/i })).toBeInTheDocument();
+
+    // Tab 6: Xatoliklar & Loglar
     await user.click(screen.getByRole('tab', { name: /Xatoliklar & Loglar/i }));
     expect(await screen.findByRole('button', { name: /CSV yuklab olish/i })).toBeInTheDocument();
+    expect(
+      screen.getByText(`${adminUser.full_name} (${adminUser.email})`)
+    ).toBeInTheDocument();
     expect(await screen.findByText(/Audit tarixi/i)).toBeInTheDocument();
   });
 

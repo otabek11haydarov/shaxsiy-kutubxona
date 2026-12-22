@@ -73,8 +73,11 @@ class AdminErrorLogRead(BaseModel):
     request_id: str
     user_id: uuid.UUID | None = None
     user_email: str | None = None
+    user_name: str | None = None
     method: str
     path: str
+    query_params: str | None = None
+    request_summary: dict[str, Any] | list[Any] | None = None
     status_code: int
     error_type: str
     message: str
@@ -83,6 +86,23 @@ class AdminErrorLogRead(BaseModel):
     user_agent: str | None = None
     duration_ms: int | None = None
     resolved: bool
+    created_at: datetime
+
+
+class AdminRequestLogRead(BaseModel):
+    id: uuid.UUID
+    request_id: str
+    user_id: uuid.UUID | None = None
+    user_email: str | None = None
+    user_name: str | None = None
+    method: str
+    path: str
+    query_params: str | None = None
+    request_summary: dict[str, Any] | list[Any] | None = None
+    status_code: int
+    duration_ms: int
+    ip_address: str | None = None
+    user_agent: str | None = None
     created_at: datetime
 
 

@@ -43,6 +43,10 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+    async def root_health() -> dict[str, str]:
+        return {"service": "Shaxsiy Kutubxona API", "status": "ok"}
+
     app.include_router(api_router, prefix="/api/v1")
     return app
 
