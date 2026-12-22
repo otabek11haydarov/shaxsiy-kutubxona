@@ -544,8 +544,13 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     try {
       const payloadItems = SEED_BOOKS.map((book, idx) => mapBookToBulkImportItem(book, idx));
       const result = await bulkImportShelves(payloadItems);
+      const existingIds = new Set(result.books.map((b) => b.id));
+      const merged = [...result.books, ...books.filter((b) => !existingIds.has(b.id))];
+      setBooks(merged);
+      setAnalyticsSummary((prev) => applyBooksMetricsToSummary(prev, merged));
       setOnboardingDismissed(true);
-      await loadUserLibrary();
+      broadcastChange();
+      void silentSync(true);
       pushToast(
         `${result.importedCount} ta boshlang'ich reja kitobi javoningizga yuklandi!`,
         'success'
@@ -559,7 +564,7 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } finally {
       setImportingStarter(false);
     }
-  }, [loadUserLibrary, pushToast]);
+  }, [books, broadcastChange, silentSync, pushToast]);
 
   const todayPages = useMemo(() => {
     if (analyticsSummary) {
@@ -834,6 +839,10 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (!prev) return prev;
         const delta = Math.max(0, optimisticBook.currentPage - book.currentPage);
         const nextToday = prev.today_pages + actualAdded;
+        const nextStreak =
+          prev.today_pages < prev.daily_goal && nextToday >= prev.daily_goal
+            ? prev.current_streak + 1
+            : prev.current_streak;
         const loggedLast14 = prev.logged_pages_last_14_days + actualAdded;
         const yearlyRead = book.quarter
           ? prev.yearly_plan_read_pages + delta
@@ -841,6 +850,7 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return {
           ...prev,
           today_pages: nextToday,
+          current_streak: nextStreak,
           total_pages_read: prev.total_pages_read + (book.status === 'reading' ? delta : 0),
           logged_pages_last_14_days: loggedLast14,
           avg_pages_per_day: Math.round((loggedLast14 / 14) * 10) / 10,
@@ -962,10 +972,15 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const next = applyBooksMetricsToSummary(prev, optimisticBooks);
         if (!next || !payload.logRemainingPages || remaining <= 0) return next;
         const nextToday = next.today_pages + remaining;
+        const nextStreak =
+          next.today_pages < next.daily_goal && nextToday >= next.daily_goal
+            ? next.current_streak + 1
+            : next.current_streak;
         const loggedLast14 = next.logged_pages_last_14_days + remaining;
         return {
           ...next,
           today_pages: nextToday,
+          current_streak: nextStreak,
           logged_pages_last_14_days: loggedLast14,
           avg_pages_per_day: Math.round((loggedLast14 / 14) * 10) / 10,
           last_14_days: next.last_14_days.map((pt, idx, arr) =>
@@ -1331,8 +1346,13 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
           setUser(updatedUser);
         }
 
+        const existingIds = new Set(res.books.map((b) => b.id));
+        const merged = [...res.books, ...books.filter((b) => !existingIds.has(b.id))];
+        setBooks(merged);
+        setAnalyticsSummary((prev) => applyBooksMetricsToSummary(prev, merged));
         setOnboardingDismissed(true);
-        await loadUserLibrary();
+        broadcastChange();
+        void silentSync(true);
         pushToast(
           `Zaxira nusxa yuklandi: ${res.importedCount} ta yangi kitob qo'shildi (${res.skippedCount} tasi allaqachon mavjud edi).`,
           'success'
@@ -1347,7 +1367,7 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return { ok: false, error };
       }
     },
-    [loadUserLibrary, pushToast]
+    [books, broadcastChange, silentSync, pushToast]
   );
 
   const resetToSeedData = useCallback(async () => {

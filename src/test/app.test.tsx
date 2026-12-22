@@ -491,7 +491,7 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
     expect(await screen.findByText(/Audit tarixi/i)).toBeInTheDocument();
   });
 
-  it('6. +20 bet bosilganda Dashboard KPI kartalari sahifani yangilamasdan darhol yangilanadi', async () => {
+  it('6. Hozir o‘qiyotganlarimdan +20 bet bosib Bosh sahifaga o‘tganda barcha 4 KPI karta F5 siz darhol yangilanadi', async () => {
     const user = userEvent.setup({ delay: null });
     const q1Book = makeApiUserBook({ current_page: 40, total_pages: 200, quarter: 'Q1' });
     const initialSummary = makeAnalyticsSummary({
@@ -499,7 +499,9 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
       completed_by_format: { paper: 0, audio: 0, ebook: 0 },
       total_pages_read: 40,
       logged_pages_last_14_days: 20,
-      today_pages: 20,
+      today_pages: 10,
+      daily_goal: 20,
+      current_streak: 4,
       avg_pages_per_day: 1.4,
       yearly_plan_read_pages: 40,
       yearly_plan_total_pages: 200,
@@ -511,7 +513,9 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
       completed_by_format: { paper: 0, audio: 0, ebook: 0 },
       total_pages_read: 60,
       logged_pages_last_14_days: 40,
-      today_pages: 40,
+      today_pages: 30,
+      daily_goal: 20,
+      current_streak: 5,
       avg_pages_per_day: 2.9,
       yearly_plan_read_pages: 60,
       yearly_plan_total_pages: 200,
@@ -537,10 +541,10 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
           user_book_id: updatedBook.id,
           current_page: 60,
           total_pages: 200,
-          today_pages: 40,
+          today_pages: 30,
           daily_goal: 20,
           goal_reached: true,
-          current_streak: 4,
+          current_streak: 5,
           user_book: updatedBook,
           log: {
             id: 'log-rt-1',
@@ -564,17 +568,32 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
 
     renderWithOAuth();
 
-    const kpiSection = await screen.findByRole('region', { name: /Asosiy ko'rsatkichlar/i });
-    expect(within(kpiSection).getByText('20%')).toBeInTheDocument();
-    expect(within(kpiSection).getByText('+20')).toBeInTheDocument();
+    // Verify initial KPIs on Dashboard
+    const initialKpis = await screen.findByRole('region', { name: /Asosiy ko'rsatkichlar/i });
+    expect(within(initialKpis).getByText('20%')).toBeInTheDocument();
+    expect(within(initialKpis).getByText('+20')).toBeInTheDocument();
+    expect(within(initialKpis).getByText('1.4')).toBeInTheDocument();
 
-    const card = screen
-      .getByRole('heading', { level: 3, name: /Qissasi Rabg'uziy \(1-qism\)/i })
-      .closest('article')!;
+    // Navigate to ReadingShelf ("Hozir o'qiyotganlarim") and click +20 bet
+    const readingNavBtns = screen.getAllByRole('button', { name: /Hozir o'qiyotganlarim/i });
+    await user.click(readingNavBtns[0]);
+
+    const card = (
+      await screen.findByRole('heading', { level: 3, name: /Qissasi Rabg'uziy \(1-qism\)/i })
+    ).closest('article')!;
     await user.click(within(card).getByRole('button', { name: /20 bet/i }));
+    expect(await within(card).findByText('(60 / 254 bet)').catch(() => within(card).findByText('(60 / 200 bet)'))).toBeInTheDocument();
 
-    expect(await within(kpiSection).findByText('30%')).toBeInTheDocument();
-    expect(within(kpiSection).getByText('+40')).toBeInTheDocument();
-    expect(within(kpiSection).getByText('2.9')).toBeInTheDocument();
+    // Switch back to Dashboard ("Bosh sahifa & Statistika") without page reload
+    const dashboardNavBtns = screen.getAllByRole('button', { name: /Bosh sahifa & Statistika/i });
+    await user.click(dashboardNavBtns[0]);
+
+    const updatedKpis = await screen.findByRole('region', { name: /Asosiy ko'rsatkichlar/i });
+    expect(within(updatedKpis).getByText('0')).toBeInTheDocument();
+    expect(within(updatedKpis).getAllByText('60').length).toBeGreaterThanOrEqual(2);
+    expect(within(updatedKpis).getByText('+40')).toBeInTheDocument();
+    expect(within(updatedKpis).getByText('2.9')).toBeInTheDocument();
+    expect(within(updatedKpis).getByText('5')).toBeInTheDocument();
+    expect(within(updatedKpis).getByText('30%')).toBeInTheDocument();
   });
 });
