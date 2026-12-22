@@ -12,7 +12,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { ActiveView, Book } from '../types/book';
+import { ActiveView, Book, isReserveShelfBook } from '../types/book';
 import { useLibraryStore } from '../hooks/useLibraryStore';
 import { TopBar } from './TopBar';
 
@@ -55,7 +55,7 @@ export const Layout: React.FC<LayoutProps> = ({
       reading: books.filter((b) => b.status === 'reading').length,
       want_to_read: books.filter((b) => b.status === 'want_to_read').length,
       completed: books.filter((b) => b.status === 'completed').length,
-      reserve: books.filter((b) => b.status === 'reserve').length,
+      reserve: books.filter(isReserveShelfBook).length,
     };
   }, [books]);
 

@@ -647,4 +647,116 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
     expect(within(updatedKpis).getByText('5')).toBeInTheDocument();
     expect(within(updatedKpis).getByText('2.9%')).toBeInTheDocument();
   });
+
+  it('7. O‘qilgan va rereadOnPaper=true bo‘lgan kitob Zaxira javoni -> Qog‘ozda qayta o‘qish bo‘limida ko‘rinadi va Qog‘ozda boshlash ishlaydi', async () => {
+    const user = userEvent.setup({ delay: null });
+    let otkanKunlar = makeApiUserBook({
+      id: 'ub-otkan',
+      book_id: 'book-otkan',
+      status: 'completed',
+      format: 'audio',
+      track: null,
+      quarter: null,
+      reserve_category: null,
+      total_pages: 416,
+      current_page: 416,
+      reread_on_paper: true,
+      book: {
+        id: 'book-otkan',
+        title: "O'tkan kunlar",
+        authors: [{ id: 'a-q', name: 'Abdulla Qodiriy', role: 'author' }],
+        genres: [{ slug: 'ozbek-adabiyoti', name_uz: "O'zbek adabiyoti", is_primary: true }],
+        default_pages: 416,
+        difficulty: 'medium',
+        cover_url: null,
+        verification_status: 'verified',
+      },
+    });
+    const muqaddima = makeApiUserBook({
+      id: 'ub-muq',
+      book_id: 'book-muq',
+      status: 'reserve',
+      format: 'paper',
+      track: null,
+      quarter: null,
+      reserve_category: 'year2',
+      total_pages: 500,
+      current_page: 0,
+      reread_on_paper: false,
+      book: {
+        id: 'book-muq',
+        title: 'Muqaddima',
+        authors: [{ id: 'a-i', name: 'Ibn Xaldun', role: 'author' }],
+        genres: [{ slug: 'tarix', name_uz: 'Tarix', is_primary: true }],
+        default_pages: 500,
+        difficulty: 'heavy',
+        cover_url: null,
+        verification_status: 'verified',
+      },
+    });
+
+    let lastPatchBody: Record<string, unknown> | null = null;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method || 'GET').toUpperCase();
+
+      if (url.includes('/bootstrap')) {
+        return jsonResponse({
+          user: MOCK_USER,
+          shelves: [otkanKunlar, muqaddima],
+          logs: [],
+          summary: makeAnalyticsSummary(),
+        });
+      }
+      if (url.endsWith('/shelves/ub-otkan') && method === 'PATCH') {
+        lastPatchBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        otkanKunlar = {
+          ...otkanKunlar,
+          status: String(lastPatchBody.status ?? otkanKunlar.status),
+          format: String(lastPatchBody.format ?? otkanKunlar.format),
+          current_page: Number(lastPatchBody.current_page ?? otkanKunlar.current_page),
+          reread_on_paper: Boolean(lastPatchBody.reread_on_paper ?? otkanKunlar.reread_on_paper),
+          quarter: (lastPatchBody.quarter as string | null) ?? otkanKunlar.quarter,
+        };
+        return jsonResponse(otkanKunlar);
+      }
+      if (url.includes('/analytics/summary')) {
+        return jsonResponse(makeAnalyticsSummary());
+      }
+      return jsonResponse({}, 404);
+    });
+
+    renderWithOAuth();
+
+    // Reserve nav item badge reflects 1 reserve + 1 completed rereadOnPaper = 2 (no double-counting)
+    const reserveNavBtns = await screen.findAllByRole('button', { name: /Zaxira javoni/i });
+    expect(within(reserveNavBtns[0]).getByText('2')).toBeInTheDocument();
+
+    // Open ReserveShelf -> click "Qog'ozda qayta o'qish" tab (badge 1)
+    await user.click(reserveNavBtns[0]);
+    const rereadTab = await screen.findByRole('tab', { name: /Qog'ozda qayta o'qish/i });
+    expect(within(rereadTab).getByText('1')).toBeInTheDocument();
+    await user.click(rereadTab);
+
+    // O'tkan kunlar appears immediately under Qog'ozda qayta o'qish
+    const otkanCard = (
+      await screen.findByRole('heading', { level: 3, name: /O'tkan kunlar/i })
+    ).closest('article')!;
+    const startPaperBtn = within(otkanCard).getByRole('button', { name: /Qog'ozda boshlash/i });
+    await user.click(startPaperBtn);
+
+    await waitFor(() => {
+      expect(lastPatchBody).toMatchObject({
+        status: 'reading',
+        format: 'paper',
+        current_page: 0,
+        reread_on_paper: true,
+      });
+    });
+
+    // Switch to Hozir o'qiyotganlarim -> O'tkan kunlar is now active in paper format at 0 / 416 bet
+    const readingNavBtns = screen.getAllByRole('button', { name: /Hozir o'qiyotganlarim/i });
+    await user.click(readingNavBtns[0]);
+    expect(await screen.findByText('(0 / 416 bet)')).toBeInTheDocument();
+  });
 });

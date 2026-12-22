@@ -13,6 +13,8 @@ import {
   Quarter,
   RESERVE_LABELS,
   ReserveCategory,
+  isReserveShelfBook,
+  matchesReserveTab,
 } from '../types/book';
 import { useLibraryStore } from '../hooks/useLibraryStore';
 import { BookCoverArt, FormatBadge } from '../components/BookCard';
@@ -52,14 +54,23 @@ export const ReserveShelf: React.FC<ReserveShelfProps> = ({
   const [activeTab, setActiveTab] = useState<ReserveCategory>('year2');
   const [targetQuarters, setTargetQuarters] = useState<Record<string, Quarter>>({});
 
-  const reserveBooks = useMemo(
-    () => books.filter((b) => b.status === 'reserve'),
+  const totalReserveCount = useMemo(
+    () => books.filter(isReserveShelfBook).length,
+    [books]
+  );
+
+  const tabCounts = useMemo(
+    () => ({
+      year2: books.filter((b) => matchesReserveTab(b, 'year2')).length,
+      paper_reread: books.filter((b) => matchesReserveTab(b, 'paper_reread')).length,
+      free_time: books.filter((b) => matchesReserveTab(b, 'free_time')).length,
+    }),
     [books]
   );
 
   const tabBooks = useMemo(
-    () => reserveBooks.filter((b) => (b.reserveCategory ?? 'free_time') === activeTab),
-    [reserveBooks, activeTab]
+    () => books.filter((b) => matchesReserveTab(b, activeTab)),
+    [books, activeTab]
   );
 
   const activeTabInfo = RESERVE_TABS.find((t) => t.id === activeTab) ?? RESERVE_TABS[0];
@@ -76,6 +87,9 @@ export const ReserveShelf: React.FC<ReserveShelfProps> = ({
           </p>
           <h2 className="mt-1 font-serif text-2xl sm:text-3xl font-bold text-primary">
             Zaxira javoni
+            <span className="ml-2.5 align-middle rounded-full border border-line bg-elevated px-2.5 py-0.5 font-sans text-xs font-semibold text-muted tabular-nums">
+              {totalReserveCount} ta kitob
+            </span>
           </h2>
           <p className="mt-1 text-sm text-muted">
             Joriy 1 yillik rejadan tashqaridagi muhim kitoblarni uch toifada tartibli saqlang.
@@ -99,9 +113,7 @@ export const ReserveShelf: React.FC<ReserveShelfProps> = ({
         className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-2xl border border-line bg-surface p-1.5"
       >
         {RESERVE_TABS.map((tab) => {
-          const count = reserveBooks.filter(
-            (b) => (b.reserveCategory ?? 'free_time') === tab.id
-          ).length;
+          const count = tabCounts[tab.id];
           const isActive = activeTab === tab.id;
           return (
             <button
@@ -163,6 +175,12 @@ export const ReserveShelf: React.FC<ReserveShelfProps> = ({
                   <div>
                     <div className="flex flex-wrap items-center gap-1.5 mb-2">
                       <FormatBadge format={book.format} compact />
+                      {book.status === 'completed' && book.rereadOnPaper && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-accent/35 bg-accent/15 px-2 py-0.5 text-[11px] font-semibold text-accent">
+                          <RotateCcw className="h-3 w-3 shrink-0" />
+                          Qog&apos;ozda qayta o&apos;qish
+                        </span>
+                      )}
                       <span className="rounded-full border border-line bg-elevated px-2.5 py-0.5 text-[11px] font-medium text-muted">
                         {book.genre}
                       </span>
@@ -220,11 +238,20 @@ export const ReserveShelf: React.FC<ReserveShelfProps> = ({
 
                     <button
                       type="button"
-                      onClick={() => startReading(book.id)}
+                      onClick={() =>
+                        activeTab === 'paper_reread' || book.status === 'completed'
+                          ? startReading(book.id, undefined, {
+                              format: 'paper',
+                              rereadOnPaper: true,
+                            })
+                          : startReading(book.id)
+                      }
                       className="inline-flex items-center gap-1 rounded-xl border border-line bg-elevated px-3 py-2 text-xs font-medium text-primary transition hover:border-accent hover:text-accent"
                     >
                       <Play className="h-3 w-3 fill-current" />
-                      Hozir o&apos;qish
+                      {activeTab === 'paper_reread' || book.status === 'completed'
+                        ? "Qog'ozda boshlash"
+                        : "Hozir o'qish"}
                     </button>
                   </div>
                 </div>

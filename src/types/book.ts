@@ -227,3 +227,21 @@ export function normalizeUzbekSearch(text: string): string {
     .replace(/[‘’ʼ`´ʻ]/g, "'")
     .trim();
 }
+
+export function isPaperRereadBook(book: Book): boolean {
+  return (
+    (book.status === 'reserve' && (book.reserveCategory ?? 'free_time') === 'paper_reread') ||
+    (book.status === 'completed' && book.rereadOnPaper === true)
+  );
+}
+
+export function matchesReserveTab(book: Book, tab: ReserveCategory): boolean {
+  if (tab === 'paper_reread') {
+    return isPaperRereadBook(book);
+  }
+  return book.status === 'reserve' && (book.reserveCategory ?? 'free_time') === tab;
+}
+
+export function isReserveShelfBook(book: Book): boolean {
+  return book.status === 'reserve' || (book.status === 'completed' && book.rereadOnPaper === true);
+}

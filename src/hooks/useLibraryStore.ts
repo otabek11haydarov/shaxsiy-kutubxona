@@ -89,7 +89,11 @@ interface LibraryContextValue {
   deleteBook: (bookId: string) => Promise<void>;
   logPages: (bookId: string, pages: number) => Promise<LogPagesResult>;
   completeBook: (bookId: string, payload: CompleteBookPayload) => Promise<void>;
-  startReading: (bookId: string, track?: BookTrack) => Promise<void>;
+  startReading: (
+    bookId: string,
+    track?: BookTrack,
+    options?: { format?: BookFormat; rereadOnPaper?: boolean }
+  ) => Promise<void>;
   moveToPlan: (bookId: string, quarter: Quarter) => Promise<void>;
   reorderPlanBook: (bookId: string, direction: 'up' | 'down') => Promise<void>;
   changeBookQuarter: (bookId: string, quarter: Quarter) => Promise<void>;
@@ -1036,24 +1040,36 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const startReading = useCallback(
-    async (bookId: string, track?: BookTrack) => {
+    async (
+      bookId: string,
+      track?: BookTrack,
+      options?: { format?: BookFormat; rereadOnPaper?: boolean }
+    ) => {
       const book = books.find((b) => b.id === bookId);
       if (!book) return;
       const today = getLocalDateString();
       const prevBooks = books;
       const prevSummary = analyticsSummary;
 
+      const nextReread = options?.rereadOnPaper ?? book.rereadOnPaper;
+      const isCompletedReread = book.status === 'completed' && nextReread;
+      const nextFormat: BookFormat = options?.format ?? (isCompletedReread ? 'paper' : book.format);
+      const nextCurrentPage = book.status === 'completed' ? 0 : book.currentPage;
+      const nextStartedAt = book.status === 'completed' ? today : (book.startedAt ?? today);
+
       const optimisticBooks = prevBooks.map((b) =>
         b.id === bookId
           ? {
               ...b,
               status: 'reading' as const,
+              format: nextFormat,
+              rereadOnPaper: nextReread,
               track: track ?? b.track ?? 'main',
               quarter: b.quarter ?? 'Q1',
-              startedAt: b.startedAt ?? today,
+              startedAt: nextStartedAt,
               completedAt: null,
               reserveCategory: null,
-              currentPage: b.status === 'completed' ? 0 : b.currentPage,
+              currentPage: nextCurrentPage,
             }
           : b
       );
@@ -1063,12 +1079,14 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       try {
         const updated = await updateShelfBook(bookId, {
           status: 'reading',
+          format: nextFormat,
+          reread_on_paper: nextReread,
           track: track ?? book.track ?? 'main',
           quarter: book.quarter ?? 'Q1',
-          started_at: book.startedAt ?? today,
+          started_at: nextStartedAt,
           completed_at: null,
           reserve_category: null,
-          current_page: book.status === 'completed' ? 0 : book.currentPage,
+          current_page: nextCurrentPage,
         });
         const reconciledBooks = prevBooks.map((b) => (b.id === bookId ? updated : b));
         setBooks(reconciledBooks);
@@ -1099,15 +1117,22 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const prevBooks = books;
       const prevSummary = analyticsSummary;
 
+      const isCompletedReread = book.status === 'completed' && book.rereadOnPaper;
+      const nextFormat: BookFormat = isCompletedReread ? 'paper' : book.format;
+      const nextCurrentPage = book.status === 'completed' ? 0 : book.currentPage;
+
       const optimisticBooks = prevBooks.map((b) =>
         b.id === bookId
           ? {
               ...b,
               status: 'want_to_read' as const,
+              format: nextFormat,
               quarter,
               reserveCategory: null,
               track: b.track ?? 'main',
               priorityOrder: maxOrder + 1,
+              currentPage: nextCurrentPage,
+              completedAt: book.status === 'completed' ? null : b.completedAt,
             }
           : b
       );
@@ -1117,10 +1142,14 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       try {
         const updated = await updateShelfBook(bookId, {
           status: 'want_to_read',
+          format: nextFormat,
           quarter,
           reserve_category: null,
           track: book.track ?? 'main',
           priority_order: maxOrder + 1,
+          current_page: nextCurrentPage,
+          ...(book.status === 'completed' ? { completed_at: null } : {}),
+          ...(isCompletedReread ? { reread_on_paper: true } : {}),
         });
         const reconciledBooks = prevBooks.map((b) => (b.id === bookId ? updated : b));
         setBooks(reconciledBooks);
@@ -1282,10 +1311,15 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const target = books.find((b) => b.id === bookId);
       if (!target) return;
       const nextVal = !target.rereadOnPaper;
+      const prevBooks = books;
+
+      // 0ms optimistic toggle so Zaxira javoni -> Qog'ozda qayta o'qish updates immediately
+      setBooks(prevBooks.map((b) => (b.id === bookId ? { ...b, rereadOnPaper: nextVal } : b)));
 
       try {
         const updated = await updateShelfBook(bookId, { reread_on_paper: nextVal });
         setBooks((prev) => prev.map((b) => (b.id === bookId ? updated : b)));
+        broadcastChange();
         pushToast(
           nextVal
             ? "Qog'ozda qayta o'qish belgisi yoqildi."
@@ -1293,11 +1327,14 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
           'info'
         );
       } catch (err) {
-        const msg = err instanceof ApiError ? err.detail : "Belgisini yangilab bo'lmadi.";
-        pushToast(msg, 'error');
+        if (!(err instanceof ApiError && err.status === 401)) {
+          setBooks(prevBooks);
+          const msg = err instanceof ApiError ? err.detail : "Belgisini yangilab bo'lmadi.";
+          pushToast(msg, 'error');
+        }
       }
     },
-    [books, pushToast]
+    [books, broadcastChange, pushToast]
   );
 
   const exportBackupJson = useCallback(() => {
