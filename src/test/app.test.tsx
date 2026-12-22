@@ -111,7 +111,7 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
   it('1. Tizimga kirmagan foydalanuvchi uchun LoginPage va tasdiqlangan Gmail eslatmasini ko‘rsatadi', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
-      if (url.endsWith('/auth/me')) {
+      if (url.endsWith('/auth/me') || url.includes('/bootstrap')) {
         return jsonResponse({ detail: 'Tizimga kirish talab qilinadi.' }, 401);
       }
       return jsonResponse({}, 404);
@@ -124,7 +124,7 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
       screen.getByText(/Faqat tasdiqlangan Gmail hisobi orqali kiriladi/i)
     ).toBeInTheDocument();
     expect(fetchSpy).toHaveBeenCalledWith(
-      expect.stringContaining('/auth/me'),
+      expect.stringContaining('/bootstrap'),
       expect.objectContaining({ credentials: 'include' })
     );
     expect(localStorage.length).toBe(0);
@@ -139,6 +139,14 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
       const url = String(input);
       const method = (init?.method || 'GET').toUpperCase();
 
+      if (url.includes('/bootstrap')) {
+        return jsonResponse({
+          user: MOCK_USER,
+          shelves: shelfItems,
+          logs: [],
+          summary: makeAnalyticsSummary({ today_pages: 0, current_streak: 0 }),
+        });
+      }
       if (url.endsWith('/auth/me')) return jsonResponse(MOCK_USER);
       if (url.endsWith('/shelves') && method === 'GET') return jsonResponse(shelfItems);
       if (url.endsWith('/shelves/logs')) return jsonResponse([]);
@@ -185,6 +193,18 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
       const url = String(input);
       const method = (init?.method || 'GET').toUpperCase();
 
+      if (url.includes('/bootstrap')) {
+        return jsonResponse({
+          user: currentUser,
+          shelves: [currentBook],
+          logs: [],
+          summary: makeAnalyticsSummary({
+            today_pages: todayPages,
+            daily_goal: currentUser.daily_page_goal,
+            current_streak: 5,
+          }),
+        });
+      }
       if (url.endsWith('/auth/me') && method === 'GET') return jsonResponse(currentUser);
       if (url.endsWith('/auth/me') && method === 'PATCH') {
         const body = JSON.parse(String(init?.body)) as { daily_page_goal: number };
@@ -270,6 +290,14 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
       const url = String(input);
       const method = (init?.method || 'GET').toUpperCase();
 
+      if (url.includes('/bootstrap')) {
+        return jsonResponse({
+          user: MOCK_USER,
+          shelves: [makeApiUserBook()],
+          logs: [],
+          summary: makeAnalyticsSummary(),
+        });
+      }
       if (url.endsWith('/auth/me') && method === 'GET') return jsonResponse(MOCK_USER);
       if (url.endsWith('/shelves') && method === 'GET') return jsonResponse([makeApiUserBook()]);
       if (url.endsWith('/shelves/logs')) return jsonResponse([]);
@@ -288,5 +316,265 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
     await user.click(within(card).getByRole('button', { name: /20 bet/i }));
 
     expect(await screen.findByRole('heading', { name: /Google orqali kirish/i })).toBeInTheDocument();
+  });
+
+  it('5. Admin Panel faqat admin foydalanuvchiga ko‘rinadi va barcha 5 ta o‘zbekcha bo‘lim ishlaydi', async () => {
+    const user = userEvent.setup({ delay: null });
+
+    // 5a. Regular user does NOT see Admin Panel navigation
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/bootstrap')) {
+        return jsonResponse({
+          user: MOCK_USER,
+          shelves: [makeApiUserBook()],
+          logs: [],
+          summary: makeAnalyticsSummary(),
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const { unmount } = renderWithOAuth();
+    expect(await screen.findByText('Otabek Haydarov')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Admin Panel/i })).not.toBeInTheDocument();
+    unmount();
+    vi.restoreAllMocks();
+
+    // 5b. Admin user sees Admin Panel and can switch across all 5 Uzbek tabs
+    const adminUser = { ...MOCK_USER, role: 'admin' as const, is_active: true };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/bootstrap')) {
+        return jsonResponse({
+          user: adminUser,
+          shelves: [makeApiUserBook()],
+          logs: [],
+          summary: makeAnalyticsSummary(),
+        });
+      }
+      if (url.endsWith('/admin/overview')) {
+        return jsonResponse({
+          total_users: 4,
+          active_sessions: 2,
+          books_by_status: { verified: 80, pending: 3, rejected: 1 },
+          unresolved_errors_24h: 1,
+          total_errors_24h: 2,
+        });
+      }
+      if (url.includes('/admin/books')) {
+        return jsonResponse({
+          items: [
+            {
+              id: 'cat-pending-1',
+              title: 'Yangi Kutilayotgan Kitob',
+              authors: [{ id: 'a-9', name: 'Test Muallif', role: 'author' }],
+              genres: [{ slug: 'tarix', name_uz: 'Tarix', is_primary: true }],
+              isbn_13: null,
+              google_books_id: null,
+              default_pages: 310,
+              language: 'uz',
+              published_year: 2024,
+              difficulty: 'medium',
+              description: null,
+              cover_url: null,
+              cover_source: 'none',
+              verification_status: 'pending',
+              readers_count: 1,
+              created_at: new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+            },
+          ],
+          total: 1,
+          page: 1,
+          page_size: 25,
+        });
+      }
+      if (url.includes('/admin/users')) {
+        return jsonResponse([
+          {
+            id: adminUser.id,
+            email: adminUser.email,
+            full_name: adminUser.full_name,
+            avatar_url: adminUser.avatar_url,
+            role: 'admin',
+            is_active: true,
+            daily_page_goal: 20,
+            books_count: 80,
+            active_sessions_count: 1,
+            created_at: new Date().toISOString(),
+            last_login_at: new Date().toISOString(),
+          },
+        ]);
+      }
+      if (url.includes('/admin/sessions')) {
+        return jsonResponse([
+          {
+            id: 'sess-1',
+            user_id: adminUser.id,
+            user_email: adminUser.email,
+            user_full_name: adminUser.full_name,
+            ip_address: '127.0.0.1',
+            user_agent: 'Chrome',
+            device_label: 'Chrome · Windows',
+            created_at: new Date().toISOString(),
+            last_seen_at: new Date().toISOString(),
+            expires_at: new Date(Date.now() + 86400000).toISOString(),
+            revoked_at: null,
+            is_current: true,
+          },
+        ]);
+      }
+      if (url.includes('/admin/errors')) {
+        return jsonResponse([
+          {
+            id: 'err-1',
+            request_id: 'req-12345678',
+            user_id: adminUser.id,
+            user_email: adminUser.email,
+            method: 'POST',
+            path: '/api/v1/shelves/123/log-pages',
+            status_code: 500,
+            error_type: 'RuntimeError',
+            message: 'Test xatoligi',
+            stack_trace: 'Traceback...',
+            ip_address: '127.0.0.1',
+            user_agent: 'Chrome',
+            duration_ms: 42,
+            resolved: false,
+            created_at: new Date().toISOString(),
+          },
+        ]);
+      }
+      if (url.includes('/admin/audit-logs')) {
+        return jsonResponse([
+          {
+            id: 'aud-1',
+            admin_user_id: adminUser.id,
+            admin_email: adminUser.email,
+            admin_name: adminUser.full_name,
+            action: 'update_book',
+            target_type: 'book',
+            target_id: 'cat-pending-1',
+            details: { verification_status: { from: 'pending', to: 'verified' } },
+            created_at: new Date().toISOString(),
+          },
+        ]);
+      }
+      return jsonResponse({}, 404);
+    });
+
+    renderWithOAuth();
+    const adminNavBtns = await screen.findAllByRole('button', { name: /Admin Panel/i });
+    await user.click(adminNavBtns[0]);
+
+    expect(await screen.findByRole('heading', { name: /Admin Panel/i })).toBeInTheDocument();
+    expect(await screen.findByText('Global katalog moderatsiya holati')).toBeInTheDocument();
+
+    // Tab 2: Kitoblar moderatsiyasi
+    await user.click(screen.getByRole('tab', { name: /Kitoblar moderatsiyasi/i }));
+    expect(await screen.findByText('Yangi Kutilayotgan Kitob')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Tasdiqlash/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Rad etish/i })).toBeInTheDocument();
+
+    // Tab 3: Foydalanuvchilar
+    await user.click(screen.getByRole('tab', { name: /Foydalanuvchilar/i }));
+    expect(await screen.findByText(adminUser.email)).toBeInTheDocument();
+
+    // Tab 4: Sessiyalar
+    await user.click(screen.getByRole('tab', { name: /Sessiyalar/i }));
+    expect(await screen.findByText('Chrome · Windows')).toBeInTheDocument();
+
+    // Tab 5: Xatoliklar & Loglar
+    await user.click(screen.getByRole('tab', { name: /Xatoliklar & Loglar/i }));
+    expect(await screen.findByRole('button', { name: /CSV yuklab olish/i })).toBeInTheDocument();
+    expect(await screen.findByText(/Audit tarixi/i)).toBeInTheDocument();
+  });
+
+  it('6. +20 bet bosilganda Dashboard KPI kartalari sahifani yangilamasdan darhol yangilanadi', async () => {
+    const user = userEvent.setup({ delay: null });
+    const q1Book = makeApiUserBook({ current_page: 40, total_pages: 200, quarter: 'Q1' });
+    const initialSummary = makeAnalyticsSummary({
+      completed_count: 0,
+      completed_by_format: { paper: 0, audio: 0, ebook: 0 },
+      total_pages_read: 40,
+      logged_pages_last_14_days: 20,
+      today_pages: 20,
+      avg_pages_per_day: 1.4,
+      yearly_plan_read_pages: 40,
+      yearly_plan_total_pages: 200,
+      yearly_plan_book_count: 1,
+      yearly_plan_percent: 20,
+    });
+    const updatedSummary = makeAnalyticsSummary({
+      completed_count: 0,
+      completed_by_format: { paper: 0, audio: 0, ebook: 0 },
+      total_pages_read: 60,
+      logged_pages_last_14_days: 40,
+      today_pages: 40,
+      avg_pages_per_day: 2.9,
+      yearly_plan_read_pages: 60,
+      yearly_plan_total_pages: 200,
+      yearly_plan_book_count: 1,
+      yearly_plan_percent: 30,
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method || 'GET').toUpperCase();
+
+      if (url.includes('/bootstrap')) {
+        return jsonResponse({
+          user: MOCK_USER,
+          shelves: [q1Book],
+          logs: [],
+          summary: initialSummary,
+        });
+      }
+      if (url.includes('/log-pages') && method === 'POST') {
+        const updatedBook = { ...q1Book, current_page: 60 };
+        return jsonResponse({
+          user_book_id: updatedBook.id,
+          current_page: 60,
+          total_pages: 200,
+          today_pages: 40,
+          daily_goal: 20,
+          goal_reached: true,
+          current_streak: 4,
+          user_book: updatedBook,
+          log: {
+            id: 'log-rt-1',
+            user_book_id: updatedBook.id,
+            book_id: updatedBook.book_id,
+            book_title: updatedBook.book.title,
+            log_date: getLocalDateString(),
+            pages_read: 20,
+            format: 'paper',
+            duration_minutes: null,
+            created_at: new Date().toISOString(),
+          },
+          summary: updatedSummary,
+        });
+      }
+      if (url.includes('/analytics/summary')) {
+        return jsonResponse(updatedSummary);
+      }
+      return jsonResponse({}, 404);
+    });
+
+    renderWithOAuth();
+
+    const kpiSection = await screen.findByRole('region', { name: /Asosiy ko'rsatkichlar/i });
+    expect(within(kpiSection).getByText('20%')).toBeInTheDocument();
+    expect(within(kpiSection).getByText('+20')).toBeInTheDocument();
+
+    const card = screen
+      .getByRole('heading', { level: 3, name: /Qissasi Rabg'uziy \(1-qism\)/i })
+      .closest('article')!;
+    await user.click(within(card).getByRole('button', { name: /20 bet/i }));
+
+    expect(await within(kpiSection).findByText('30%')).toBeInTheDocument();
+    expect(within(kpiSection).getByText('+40')).toBeInTheDocument();
+    expect(within(kpiSection).getByText('2.9')).toBeInTheDocument();
   });
 });

@@ -37,5 +37,5 @@ Backend Render da (`https://shaxsiy-kutubxona-api.onrender.com`) ishlaydi, [verc
 2. Vercel **Environment Variables** bo'limiga faqat quyidagini qo'shing:
    - `VITE_GOOGLE_CLIENT_ID` — Google Cloud OAuth 2.0 Web Client ID
    - *(Eslatma: `VITE_API_URL` qo'shish shart emas — productionda avtomatik `/api/v1` ishlatiladi va `vercel.json` uni Render ga uzatadi.)*
-3. Render backend **Environment Variables** da `COOKIE_SECURE=true`, `ALLOW_ONLY_GMAIL=true`, `GOOGLE_CLIENT_ID`, `JWT_SECRET_KEY`, `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET=book-covers` va `CORS_ORIGINS=https://<loyihangiz>.vercel.app` sozlangan bo'lishi kerak.
+3. Render backend **Environment Variables** da `COOKIE_SECURE=true`, `ALLOW_ONLY_GMAIL=true`, `ADMIN_EMAILS=nlidernomerr1@gmail.com`, `GOOGLE_CLIENT_ID`, `JWT_SECRET_KEY`, `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_STORAGE_BUCKET=book-covers` va `CORS_ORIGINS=https://<loyihangiz>.vercel.app` sozlangan bo'lishi kerak.
 4. Deploy tugagach, berilgan `https://<loyihangiz>.vercel.app` manzilini **Google Cloud Console → Credentials → OAuth 2.0 Client ID → Authorized JavaScript origins** ro'yxatiga qo'shib saqlang.

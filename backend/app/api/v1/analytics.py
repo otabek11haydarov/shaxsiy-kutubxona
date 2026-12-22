@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, Query
@@ -7,7 +8,6 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.v1.shelves import compute_streak_and_today
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.catalog import Book, BookGenre
@@ -29,30 +29,32 @@ from app.schemas.user_shelf import (
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
 
-@router.get("/summary", response_model=AnalyticsSummaryResponse)
-async def get_analytics_summary(
-    today: date | None = Query(
-        default=None,
-        description="Foydalanuvchining mahalliy sanasi (YYYY-MM-DD)",
-    ),
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+def compute_streak_from_map(
+    pages_by_date: dict[date, int],
+    daily_goal: int,
+    ref_today: date,
+) -> tuple[int, int]:
+    today_pages = pages_by_date.get(ref_today, 0)
+    goal = max(1, daily_goal)
+    cursor = ref_today if today_pages >= goal else ref_today - timedelta(days=1)
+
+    streak = 0
+    for _ in range(3650):
+        if pages_by_date.get(cursor, 0) >= goal:
+            streak += 1
+            cursor -= timedelta(days=1)
+        else:
+            break
+    return today_pages, streak
+
+
+def build_analytics_summary(
+    user_books: Sequence[UserBook],
+    pages_by_date: dict[date, int],
+    daily_goal: int,
+    ref_today: date,
 ) -> AnalyticsSummaryResponse:
-    ref_today = today or date.today()
-    daily_goal = current_user.daily_page_goal
-
-    user_books = (
-        await db.execute(
-            select(UserBook)
-            .options(
-                selectinload(UserBook.book)
-                .selectinload(Book.book_genres)
-                .selectinload(BookGenre.genre)
-            )
-            .where(UserBook.user_id == current_user.id)
-        )
-    ).scalars().all()
-
+    """Pure computation shared by /api/v1/analytics/summary and /api/v1/bootstrap."""
     completed_books = [ub for ub in user_books if ub.status == ShelfStatus.completed]
     reading_books = [ub for ub in user_books if ub.status == ShelfStatus.reading]
 
@@ -66,32 +68,13 @@ async def get_analytics_summary(
         b.current_page for b in reading_books
     )
 
-    today_pages, current_streak = await compute_streak_and_today(
-        db=db,
-        user_id=current_user.id,
-        daily_goal=daily_goal,
-        ref_date=ref_today,
-    )
-
-    start_14 = ref_today - timedelta(days=13)
-    log_rows = (
-        await db.execute(
-            select(ReadingLog.log_date, func.sum(ReadingLog.pages_read))
-            .where(
-                ReadingLog.user_id == current_user.id,
-                ReadingLog.log_date >= start_14,
-                ReadingLog.log_date <= ref_today,
-            )
-            .group_by(ReadingLog.log_date)
-        )
-    ).all()
-    pages_14_map: dict[date, int] = {r[0]: int(r[1] or 0) for r in log_rows}
+    today_pages, current_streak = compute_streak_from_map(pages_by_date, daily_goal, ref_today)
 
     last_14_days: list[DailyReadingPoint] = []
     logged_pages_last_14_days = 0
     for offset in range(13, -1, -1):
         day = ref_today - timedelta(days=offset)
-        pages = pages_14_map.get(day, 0)
+        pages = pages_by_date.get(day, 0)
         logged_pages_last_14_days += pages
         last_14_days.append(
             DailyReadingPoint(
@@ -191,4 +174,44 @@ async def get_analytics_summary(
         last_14_days=last_14_days,
         genre_breakdown=genre_breakdown,
         quarterly_progress=quarterly_progress,
+    )
+
+
+@router.get("/summary", response_model=AnalyticsSummaryResponse)
+async def get_analytics_summary(
+    today: date | None = Query(
+        default=None,
+        description="Foydalanuvchining mahalliy sanasi (YYYY-MM-DD)",
+    ),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> AnalyticsSummaryResponse:
+    ref_today = today or date.today()
+
+    user_books = (
+        await db.execute(
+            select(UserBook)
+            .options(
+                selectinload(UserBook.book)
+                .selectinload(Book.book_genres)
+                .selectinload(BookGenre.genre)
+            )
+            .where(UserBook.user_id == current_user.id)
+        )
+    ).scalars().all()
+
+    log_rows = (
+        await db.execute(
+            select(ReadingLog.log_date, func.sum(ReadingLog.pages_read))
+            .where(ReadingLog.user_id == current_user.id)
+            .group_by(ReadingLog.log_date)
+        )
+    ).all()
+    pages_by_date: dict[date, int] = {r[0]: int(r[1] or 0) for r in log_rows}
+
+    return build_analytics_summary(
+        user_books=user_books,
+        pages_by_date=pages_by_date,
+        daily_goal=current_user.daily_page_goal,
+        ref_today=ref_today,
     )

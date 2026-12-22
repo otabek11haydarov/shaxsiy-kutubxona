@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -15,9 +16,69 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.database import get_db
-from app.models.user_shelf import User
+from app.models.observability import UserSession
+from app.models.user_shelf import User, UserRole
 
 ACCESS_TOKEN_COOKIE = "access_token"
+SESSION_LAST_SEEN_THROTTLE = timedelta(minutes=5)
+
+
+def extract_client_ip(
+    headers: Mapping[str, str],
+    client_host: str | None = None,
+) -> str | None:
+    """Extract client IP from proxy headers (X-Forwarded-For / X-Real-IP) or socket peer."""
+    xff = headers.get("x-forwarded-for") or headers.get("X-Forwarded-For")
+    if xff:
+        first_ip = xff.split(",")[0].strip()
+        if first_ip:
+            return first_ip[:45]
+    real_ip = headers.get("x-real-ip") or headers.get("X-Real-IP")
+    if real_ip and real_ip.strip():
+        return real_ip.strip()[:45]
+    if client_host and client_host.strip():
+        return client_host.strip()[:45]
+    return None
+
+
+def derive_device_label(user_agent: str | None) -> str:
+    """Derive a concise human-readable device/browser label from User-Agent."""
+    ua = (user_agent or "").strip()
+    if not ua:
+        return "Noma'lum qurilma"
+
+    ua_low = ua.lower()
+    if "edg/" in ua_low or "edga/" in ua_low or "edgios/" in ua_low:
+        browser = "Edge"
+    elif "opr/" in ua_low or "opera" in ua_low:
+        browser = "Opera"
+    elif "firefox/" in ua_low or "fxios/" in ua_low:
+        browser = "Firefox"
+    elif "chrome/" in ua_low or "crios/" in ua_low:
+        browser = "Chrome"
+    elif "safari/" in ua_low:
+        browser = "Safari"
+    elif "python-httpx" in ua_low or "httpx" in ua_low:
+        browser = "HTTPX"
+    elif "curl/" in ua_low:
+        browser = "cURL"
+    else:
+        browser = "Brauzer"
+
+    if "iphone" in ua_low or "ipad" in ua_low or "ios" in ua_low:
+        os_name = "iOS"
+    elif "android" in ua_low:
+        os_name = "Android"
+    elif "windows" in ua_low:
+        os_name = "Windows"
+    elif "mac os x" in ua_low or "macintosh" in ua_low:
+        os_name = "macOS"
+    elif "linux" in ua_low:
+        os_name = "Linux"
+    else:
+        os_name = "Desktop/Client"
+
+    return f"{browser} · {os_name}"[:100]
 
 
 async def verify_google_credential(credential: str) -> dict[str, Any]:
@@ -98,20 +159,21 @@ def _require_jwt_secret() -> str:
     return secret
 
 
-def create_access_token(user_id: uuid.UUID) -> str:
+def create_access_token(user_id: uuid.UUID, jti: str | None = None) -> str:
     settings = get_settings()
     secret = _require_jwt_secret()
     now = datetime.now(timezone.utc)
     exp = now + timedelta(days=settings.jwt_expire_days)
     payload = {
         "sub": str(user_id),
+        "jti": jti or uuid.uuid4().hex,
         "iat": int(now.timestamp()),
         "exp": int(exp.timestamp()),
     }
     return jwt.encode(payload, secret, algorithm=settings.jwt_algorithm)
 
 
-def decode_access_token(token: str) -> uuid.UUID:
+def decode_access_token(token: str) -> tuple[uuid.UUID, str]:
     settings = get_settings()
     secret = _require_jwt_secret()
     try:
@@ -119,9 +181,13 @@ def decode_access_token(token: str) -> uuid.UUID:
             token,
             secret,
             algorithms=[settings.jwt_algorithm],
-            options={"require": ["sub", "exp"]},
+            options={"require": ["sub", "exp", "jti"]},
         )
-        return uuid.UUID(str(payload["sub"]))
+        user_id = uuid.UUID(str(payload["sub"]))
+        jti = str(payload["jti"]).strip()
+        if not jti:
+            raise ValueError("Missing jti")
+        return user_id, jti
     except (InvalidTokenError, KeyError, ValueError) as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -164,13 +230,44 @@ async def get_current_user(
             detail="Tizimga kirish talab qilinadi.",
         )
 
-    user_id = decode_access_token(token)
-    user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
-    if user is None:
+    user_id, jti = decode_access_token(token)
+    now = datetime.now(timezone.utc)
+
+    row = (
+        await db.execute(
+            select(User, UserSession)
+            .join(UserSession, UserSession.user_id == User.id)
+            .where(User.id == user_id, UserSession.jti == jti)
+        )
+    ).one_or_none()
+
+    if row is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Foydalanuvchi topilmadi. Qayta kiring.",
+            detail="Sessiya topilmadi yoki bekor qilingan. Qayta kiring.",
         )
+
+    user, session = row
+    if session.revoked_at is not None or session.expires_at <= now:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sessiya muddati tugagan yoki bekor qilingan. Qayta kiring.",
+        )
+
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Hisobingiz administrator tomonidan bloklangan.",
+        )
+
+    request.state.user_id = user.id
+    request.state.session_jti = jti
+
+    # Throttle last_seen_at writes to avoid write amplification on rapid requests
+    if now - session.last_seen_at > SESSION_LAST_SEEN_THROTTLE:
+        session.last_seen_at = now
+        await db.commit()
+
     return user
 
 
@@ -182,7 +279,17 @@ async def get_optional_current_user(
     if not token:
         return None
     try:
-        user_id = decode_access_token(token)
+        return await get_current_user(request=request, db=db)
     except HTTPException:
         return None
-    return (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+
+
+async def require_admin(
+    current_user: User = Depends(get_current_user),
+) -> User:
+    if current_user.role != UserRole.admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Bu amalni faqat administratorlar bajarishi mumkin.",
+        )
+    return current_user

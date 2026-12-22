@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Download,
   RotateCcw,
+  Shield,
   Upload,
   X,
 } from 'lucide-react';
@@ -31,6 +32,7 @@ export const Layout: React.FC<LayoutProps> = ({
   children,
 }) => {
   const {
+    user,
     books,
     toasts,
     dismissToast,
@@ -98,6 +100,16 @@ export const Layout: React.FC<LayoutProps> = ({
       icon: Archive,
       count: counts.reserve,
     },
+    ...(user?.role === 'admin'
+      ? [
+          {
+            id: 'admin' as ActiveView,
+            label: 'Admin Panel',
+            shortLabel: 'Admin',
+            icon: Shield,
+          },
+        ]
+      : []),
   ];
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {

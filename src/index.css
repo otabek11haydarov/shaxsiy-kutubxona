@@ -44,6 +44,23 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Subtle highlight when a KPI value changes after a live update */
+@keyframes kpi-flash {
+  0% {
+    color: var(--color-accent);
+    transform: translateY(-2px) scale(1.06);
+    opacity: 0.55;
+  }
+  100% {
+    transform: translateY(0) scale(1);
+    opacity: 1;
+  }
+}
+
+.kpi-flash {
+  animation: kpi-flash 700ms ease-out;
+}
+
 /* Editorial book spine lighting effect */
 .book-spine-effect {
   position: relative;

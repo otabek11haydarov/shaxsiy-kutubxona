@@ -8,6 +8,7 @@ import { BookModal } from './components/BookModal';
 import { LogPagesModal } from './components/LogPagesModal';
 import { BookDetailDrawer } from './components/BookDetailDrawer';
 import { LoginPage } from './pages/LoginPage';
+import { AdminPage } from './pages/AdminPage';
 import { ReadingShelf } from './pages/ReadingShelf';
 import { PlanShelf } from './pages/PlanShelf';
 import { CompletedShelf } from './pages/CompletedShelf';
@@ -224,6 +225,8 @@ const AppShell: React.FC = () => {
               onOpenAddBook={handleOpenAddBook}
             />
           )}
+
+          {activeView === 'admin' && user.role === 'admin' && <AdminPage />}
         </>
       )}
 

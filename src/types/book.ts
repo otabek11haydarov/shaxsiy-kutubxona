@@ -8,7 +8,13 @@ export type Quarter = 'Q1' | 'Q2' | 'Q3' | 'Q4';
 
 export type ReserveCategory = 'year2' | 'paper_reread' | 'free_time';
 
-export type ActiveView = 'dashboard' | 'reading' | 'want_to_read' | 'completed' | 'reserve';
+export type ActiveView =
+  | 'dashboard'
+  | 'reading'
+  | 'want_to_read'
+  | 'completed'
+  | 'reserve'
+  | 'admin';
 
 export type ThemeMode = 'dark' | 'light';
 
@@ -18,6 +24,7 @@ export interface AuthUser {
   full_name: string;
   avatar_url: string | null;
   role: 'user' | 'admin';
+  is_active?: boolean;
   daily_page_goal: number;
 }
 

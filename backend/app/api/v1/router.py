@@ -4,15 +4,17 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import literal, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.v1 import analytics, auth, authors, books, genres, shelves
+from app.api.v1 import admin, analytics, auth, authors, books, bootstrap, genres, shelves
 from app.core.database import get_db
 from app.schemas.catalog import HealthResponse
 
 api_router = APIRouter()
 api_router.include_router(auth.router)
+api_router.include_router(bootstrap.router)
 api_router.include_router(shelves.router)
 api_router.include_router(shelves.quotes_router)
 api_router.include_router(analytics.router)
+api_router.include_router(admin.router)
 api_router.include_router(books.router)
 api_router.include_router(genres.router)
 api_router.include_router(authors.router)

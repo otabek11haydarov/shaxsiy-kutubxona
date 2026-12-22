@@ -9,6 +9,7 @@ from sqlalchemy import asc, desc, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.api.v1.analytics import get_analytics_summary
 from app.api.v1.books import _serialize_authors, _serialize_genres
 from app.core.database import get_db
 from app.core.normalize import normalize_text, slugify_uz
@@ -614,6 +615,12 @@ async def log_pages(
         )
     ).scalar_one()
 
+    summary = await get_analytics_summary(
+        today=effective_date,
+        current_user=current_user,
+        db=db,
+    )
+
     return LogPagesResponse(
         user_book_id=refreshed.id,
         current_page=refreshed.current_page,
@@ -634,6 +641,7 @@ async def log_pages(
             duration_minutes=log_entry.duration_minutes,
             created_at=log_entry.created_at,
         ),
+        summary=summary,
     )
 
 

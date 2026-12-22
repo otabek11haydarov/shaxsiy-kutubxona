@@ -1,4 +1,12 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { SEED_BOOKS } from '../data/seedBooks';
 import {
   AUTH_UNAUTHORIZED_EVENT,
@@ -12,9 +20,7 @@ import {
   deleteShelfBook,
   deleteShelfBookQuote,
   fetchAnalyticsSummary,
-  fetchCurrentUser,
-  fetchUserReadingLogs,
-  fetchUserShelves,
+  fetchBootstrap,
   logShelfBookPages,
   loginWithGoogle,
   logoutUser,
@@ -32,6 +38,7 @@ import {
   CompleteBookPayload,
   NewBookInput,
   QUARTER_LABELS,
+  QUARTER_ORDER,
   Quarter,
   ReadingLog,
   ReserveCategory,
@@ -122,6 +129,95 @@ export function calculateReadingStreak(
   }
 
   return streak;
+}
+
+/**
+ * Pure 0ms optimistic KPI derivation for all book-derived metrics.
+ * Preserves server-authoritative log/streak fields (today_pages, logged_pages_last_14_days,
+ * avg_pages_per_day, current_streak, last_14_days) unless explicitly updated by log/goal mutations.
+ */
+function applyBooksMetricsToSummary(
+  prev: AnalyticsSummary | null,
+  nextBooks: Book[]
+): AnalyticsSummary | null {
+  if (!prev) return prev;
+
+  const completedBooks = nextBooks.filter((b) => b.status === 'completed');
+  const readingBooks = nextBooks.filter((b) => b.status === 'reading');
+
+  const completedByFormat: Record<string, number> = {
+    paper: completedBooks.filter((b) => b.format === 'paper').length,
+    audio: completedBooks.filter((b) => b.format === 'audio').length,
+    ebook: completedBooks.filter((b) => b.format === 'ebook').length,
+  };
+
+  const totalPagesRead =
+    completedBooks.reduce((sum, b) => sum + b.totalPages, 0) +
+    readingBooks.reduce((sum, b) => sum + b.currentPage, 0);
+
+  let yearlyReadPages = 0;
+  let yearlyTotalPages = 0;
+  let yearlyBookCount = 0;
+
+  const quarterlyProgress = QUARTER_ORDER.map((q) => {
+    const qBooks = nextBooks.filter((b) => b.quarter === q);
+    const qTotal = qBooks.reduce((sum, b) => sum + b.totalPages, 0);
+    const qRead = qBooks.reduce(
+      (sum, b) => sum + (b.status === 'completed' ? b.totalPages : b.currentPage),
+      0
+    );
+    const qDone = qBooks.filter((b) => b.status === 'completed').length;
+    yearlyBookCount += qBooks.length;
+    yearlyTotalPages += qTotal;
+    yearlyReadPages += qRead;
+    return {
+      quarter: q,
+      book_count: qBooks.length,
+      completed_books: qDone,
+      read_pages: qRead,
+      total_pages: qTotal,
+      percent: qTotal > 0 ? Math.round((qRead / qTotal) * 100) : 0,
+    };
+  });
+
+  const yearlyPercent =
+    yearlyTotalPages > 0 ? Math.round((yearlyReadPages / yearlyTotalPages) * 100) : 0;
+
+  const genreMap = new Map<
+    string,
+    { book_count: number; completed_count: number; total_pages: number }
+  >();
+  for (const b of nextBooks) {
+    const g = b.genre || 'Boshqa';
+    const cur = genreMap.get(g) ?? { book_count: 0, completed_count: 0, total_pages: 0 };
+    cur.book_count += 1;
+    if (b.status === 'completed') cur.completed_count += 1;
+    cur.total_pages += b.totalPages;
+    genreMap.set(g, cur);
+  }
+  const totalDenom = Math.max(1, nextBooks.length);
+  const genreBreakdown = Array.from(genreMap.entries())
+    .map(([genre, info]) => ({
+      genre,
+      book_count: info.book_count,
+      completed_count: info.completed_count,
+      total_pages: info.total_pages,
+      share_percent: Math.round((info.book_count / totalDenom) * 100),
+    }))
+    .sort((a, b) => b.book_count - a.book_count || a.genre.localeCompare(b.genre));
+
+  return {
+    ...prev,
+    completed_count: completedBooks.length,
+    completed_by_format: completedByFormat,
+    total_pages_read: totalPagesRead,
+    yearly_plan_read_pages: yearlyReadPages,
+    yearly_plan_total_pages: yearlyTotalPages,
+    yearly_plan_book_count: yearlyBookCount,
+    yearly_plan_percent: yearlyPercent,
+    quarterly_progress: quarterlyProgress,
+    genre_breakdown: genreBreakdown,
+  };
 }
 
 function mapBookToBulkImportItem(book: Partial<Book>, fallbackIndex: number): BulkImportShelfItemPayload {
@@ -232,31 +328,66 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }, 4200);
   }, []);
 
+  const channelRef = useRef<BroadcastChannel | null>(null);
+  const lastSyncRef = useRef<number>(0);
+  const signedInRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    signedInRef.current = Boolean(user);
+  }, [user]);
+
+  const broadcastChange = useCallback(() => {
+    try {
+      channelRef.current?.postMessage({ type: 'changed', at: Date.now() });
+    } catch {
+      // BroadcastChannel unavailable/closed: other tabs will catch up via focus/poll sync
+    }
+  }, []);
+
   const refreshAnalytics = useCallback(async () => {
     try {
       const summary = await fetchAnalyticsSummary(getLocalDateString());
       setAnalyticsSummary(summary);
     } catch {
-      // Non-fatal: dashboard falls back seamlessly to local derivations
+      // Non-fatal: dashboard keeps the optimistic summary
+    }
+    broadcastChange();
+  }, [broadcastChange]);
+
+  // Silent background re-sync (no spinners): one /bootstrap call refreshes shelves, logs and summary
+  const silentSync = useCallback(async (force = false) => {
+    if (!signedInRef.current) return;
+    const now = Date.now();
+    if (!force && now - lastSyncRef.current < 5000) return;
+    lastSyncRef.current = now;
+    try {
+      const data = await fetchBootstrap(getLocalDateString(), { notifyUnauthorized: true });
+      if (!data) return;
+      setUser(data.user);
+      setBooks(data.books);
+      setReadingLogs(data.logs);
+      setAnalyticsSummary(data.summary);
+    } catch {
+      // Silent: never surface background refresh failures
     }
   }, []);
 
   const loadUserLibrary = useCallback(async () => {
     setShelfLoading(true);
     try {
-      const [loadedBooks, loadedLogs, loadedAnalytics] = await Promise.all([
-        fetchUserShelves(),
-        fetchUserReadingLogs(),
-        fetchAnalyticsSummary(getLocalDateString()).catch(() => null),
-      ]);
-      setBooks(loadedBooks);
-      setReadingLogs(loadedLogs);
-      if (loadedAnalytics) {
-        setAnalyticsSummary(loadedAnalytics);
+      const data = await fetchBootstrap(getLocalDateString());
+      if (!data) {
+        setUser(null);
+        return;
       }
-      if (loadedBooks.length > 0) {
+      setUser(data.user);
+      setBooks(data.books);
+      setReadingLogs(data.logs);
+      setAnalyticsSummary(data.summary);
+      if (data.books.length > 0) {
         setOnboardingDismissed(true);
       }
+      broadcastChange();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         return;
@@ -266,29 +397,89 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     } finally {
       setShelfLoading(false);
     }
-  }, [pushToast]);
+  }, [pushToast, broadcastChange]);
 
-  // Bootstrap authentication session via HttpOnly cookie on initial load
+  // Single-request bootstrap on startup (replaces 4-request /me -> /shelves, /logs, /summary waterfall)
   useEffect(() => {
     let cancelled = false;
     (async () => {
       setAuthLoading(true);
-      const currentUser = await fetchCurrentUser();
-      if (cancelled) return;
-      if (currentUser) {
-        setUser(currentUser);
-        await loadUserLibrary();
-      } else {
-        setUser(null);
-      }
-      if (!cancelled) {
-        setAuthLoading(false);
+      try {
+        const data = await fetchBootstrap(getLocalDateString());
+        if (cancelled) return;
+        if (data) {
+          setUser(data.user);
+          setBooks(data.books);
+          setReadingLogs(data.logs);
+          setAnalyticsSummary(data.summary);
+          if (data.books.length > 0) {
+            setOnboardingDismissed(true);
+          }
+        } else {
+          setUser(null);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setUser(null);
+          if (err instanceof ApiError && err.status === 403) {
+            setAuthError(err.detail);
+          }
+        }
+      } finally {
+        if (!cancelled) {
+          setAuthLoading(false);
+        }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [loadUserLibrary]);
+  }, []);
+
+  // Cross-tab / cross-device live sync
+  useEffect(() => {
+    if (!user) return undefined;
+
+    // 1. Same-browser tabs: BroadcastChannel
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      channel = new BroadcastChannel('shaxsiy_kutubxona_sync');
+      channelRef.current = channel;
+      channel.onmessage = () => {
+        void silentSync(true);
+      };
+    }
+
+    // 2. Tab regains focus / becomes visible (debounced 5s inside silentSync)
+    const onFocus = () => {
+      void silentSync(false);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void silentSync(false);
+      }
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+
+    // 3. 30s poller, paused while the tab is hidden (picks up changes made on another device)
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void silentSync(true);
+      }
+    }, 30000);
+
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(intervalId);
+      if (channel) {
+        channel.onmessage = null;
+        channel.close();
+      }
+      channelRef.current = null;
+    };
+  }, [user, silentSync]);
 
   // Global 401 handler -> redirect to LoginPage cleanly
   useEffect(() => {
@@ -393,17 +584,39 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const setDailyGoal = useCallback(
     async (goal: number) => {
       const clamped = Math.max(5, Math.min(500, Math.round(goal)));
+      const prevUser = user;
+      const prevSummary = analyticsSummary;
+
+      // 0ms optimistic update
+      setUser((prev) => (prev ? { ...prev, daily_page_goal: clamped } : prev));
+      setAnalyticsSummary((prev) =>
+        prev
+          ? {
+              ...prev,
+              daily_goal: clamped,
+              last_14_days: prev.last_14_days.map((pt) => ({
+                ...pt,
+                goal_reached: pt.pages >= clamped,
+              })),
+            }
+          : prev
+      );
+
       try {
         const updatedUser = await updateUserDailyGoal(clamped);
         setUser(updatedUser);
-        await refreshAnalytics();
+        void refreshAnalytics();
         pushToast(`Kunlik maqsad ${clamped} bet qilib belgilandi.`, 'info');
       } catch (err) {
-        const msg = err instanceof ApiError ? err.detail : "Kunlik maqsadni saqlab bo'lmadi.";
-        pushToast(msg, 'error');
+        if (!(err instanceof ApiError && err.status === 401)) {
+          setUser(prevUser);
+          setAnalyticsSummary(prevSummary);
+          const msg = err instanceof ApiError ? err.detail : "Kunlik maqsadni saqlab bo'lmadi.";
+          pushToast(msg, 'error');
+        }
       }
     },
-    [pushToast, refreshAnalytics]
+    [user, analyticsSummary, pushToast, refreshAnalytics]
   );
 
   const addBook = useCallback(
@@ -467,15 +680,19 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
           quotes: input.quotes ?? [],
         });
 
-        setBooks((prev) => [created, ...prev]);
+        const nextBooks = [created, ...books];
+        setBooks(nextBooks);
+        setAnalyticsSummary((prev) => applyBooksMetricsToSummary(prev, nextBooks));
         setOnboardingDismissed(true);
-        await refreshAnalytics();
+        void refreshAnalytics();
         pushToast(`"${created.title}" kutubxonaga qo'shildi!`, 'success');
         return created;
       } catch (err) {
-        const msg =
-          err instanceof ApiError ? err.detail : "Kitobni javonga qo'shishda xatolik yuz berdi.";
-        pushToast(msg, 'error');
+        if (!(err instanceof ApiError && err.status === 401)) {
+          const msg =
+            err instanceof ApiError ? err.detail : "Kitobni javonga qo'shishda xatolik yuz berdi.";
+          pushToast(msg, 'error');
+        }
         return null;
       }
     },
@@ -484,6 +701,23 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const updateBook = useCallback(
     async (bookId: string, updates: Partial<Book>) => {
+      const prevBooks = books;
+      const prevSummary = analyticsSummary;
+
+      // 0ms optimistic update
+      const optimisticBooks = prevBooks.map((b) => {
+        if (b.id !== bookId) return b;
+        const merged = { ...b, ...updates };
+        const total = Math.max(1, Math.round(merged.totalPages));
+        const current =
+          merged.status === 'completed'
+            ? total
+            : Math.min(total, Math.max(0, Math.round(merged.currentPage)));
+        return { ...merged, totalPages: total, currentPage: current };
+      });
+      setBooks(optimisticBooks);
+      setAnalyticsSummary((prev) => applyBooksMetricsToSummary(prev, optimisticBooks));
+
       try {
         const payload: Parameters<typeof updateShelfBook>[1] = {};
         if (updates.status !== undefined) payload.status = updates.status;
@@ -509,33 +743,52 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (updates.completedAt !== undefined) payload.completed_at = updates.completedAt;
 
         const updated = await updateShelfBook(bookId, payload);
-        setBooks((prev) => prev.map((b) => (b.id === bookId ? updated : b)));
-        await refreshAnalytics();
+        const reconciledBooks = prevBooks.map((b) => (b.id === bookId ? updated : b));
+        setBooks(reconciledBooks);
+        setAnalyticsSummary((prev) => applyBooksMetricsToSummary(prev, reconciledBooks));
+        void refreshAnalytics();
         pushToast("Kitob ma'lumotlari saqlandi.", 'success');
       } catch (err) {
-        const msg =
-          err instanceof ApiError ? err.detail : "Kitob ma'lumotlarini saqlab bo'lmadi.";
-        pushToast(msg, 'error');
+        if (!(err instanceof ApiError && err.status === 401)) {
+          setBooks(prevBooks);
+          setAnalyticsSummary(prevSummary);
+          const msg =
+            err instanceof ApiError ? err.detail : "Kitob ma'lumotlarini saqlab bo'lmadi.";
+          pushToast(msg, 'error');
+        }
       }
     },
-    [pushToast, refreshAnalytics]
+    [books, analyticsSummary, pushToast, refreshAnalytics]
   );
 
   const deleteBook = useCallback(
     async (bookId: string) => {
       const target = books.find((b) => b.id === bookId);
+      const prevBooks = books;
+      const prevLogs = readingLogs;
+      const prevSummary = analyticsSummary;
+
+      // 0ms optimistic removal
+      const optimisticBooks = prevBooks.filter((b) => b.id !== bookId);
+      setBooks(optimisticBooks);
+      setReadingLogs((prev) => prev.filter((l) => l.bookId !== bookId));
+      setAnalyticsSummary((prev) => applyBooksMetricsToSummary(prev, optimisticBooks));
+
       try {
         await deleteShelfBook(bookId);
-        setBooks((prev) => prev.filter((b) => b.id !== bookId));
-        setReadingLogs((prev) => prev.filter((l) => l.bookId !== bookId));
-        await refreshAnalytics();
+        void refreshAnalytics();
         pushToast(target ? `"${target.title}" javondan o'chirildi.` : "Kitob o'chirildi.", 'info');
       } catch (err) {
-        const msg = err instanceof ApiError ? err.detail : "Kitobni o'chirib bo'lmadi.";
-        pushToast(msg, 'error');
+        if (!(err instanceof ApiError && err.status === 401)) {
+          setBooks(prevBooks);
+          setReadingLogs(prevLogs);
+          setAnalyticsSummary(prevSummary);
+          const msg = err instanceof ApiError ? err.detail : "Kitobni o'chirib bo'lmadi.";
+          pushToast(msg, 'error');
+        }
       }
     },
-    [books, pushToast, refreshAnalytics]
+    [books, readingLogs, analyticsSummary, pushToast, refreshAnalytics]
   );
 
   const logPages = useCallback(
@@ -557,6 +810,61 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const actualAdded = Math.min(remaining, Math.round(pages));
       const today = getLocalDateString();
       const prevTodayTotal = todayPages;
+      const prevBooks = books;
+      const prevLogs = readingLogs;
+      const prevSummary = analyticsSummary;
+
+      // 0ms optimistic update for book progress + all KPI cards
+      const optimisticBook: Book = {
+        ...book,
+        currentPage: Math.min(book.totalPages, book.currentPage + actualAdded),
+      };
+      const optimisticBooks = prevBooks.map((b) => (b.id === bookId ? optimisticBook : b));
+      const optimisticLogId = `opt-${Date.now()}`;
+      const optimisticLog: ReadingLog = {
+        id: optimisticLogId,
+        date: today,
+        pages: actualAdded,
+        bookId: book.id,
+        bookTitle: book.title,
+      };
+      setBooks(optimisticBooks);
+      setReadingLogs([...prevLogs, optimisticLog]);
+      setAnalyticsSummary((prev) => {
+        if (!prev) return prev;
+        const delta = Math.max(0, optimisticBook.currentPage - book.currentPage);
+        const nextToday = prev.today_pages + actualAdded;
+        const loggedLast14 = prev.logged_pages_last_14_days + actualAdded;
+        const yearlyRead = book.quarter
+          ? prev.yearly_plan_read_pages + delta
+          : prev.yearly_plan_read_pages;
+        return {
+          ...prev,
+          today_pages: nextToday,
+          total_pages_read: prev.total_pages_read + (book.status === 'reading' ? delta : 0),
+          logged_pages_last_14_days: loggedLast14,
+          avg_pages_per_day: Math.round((loggedLast14 / 14) * 10) / 10,
+          yearly_plan_read_pages: yearlyRead,
+          yearly_plan_percent:
+            prev.yearly_plan_total_pages > 0
+              ? Math.round((yearlyRead / prev.yearly_plan_total_pages) * 100)
+              : 0,
+          last_14_days: prev.last_14_days.map((pt, idx, arr) =>
+            idx === arr.length - 1
+              ? { ...pt, pages: nextToday, goal_reached: nextToday >= prev.daily_goal }
+              : pt
+          ),
+          quarterly_progress: prev.quarterly_progress.map((qp) => {
+            if (!book.quarter || qp.quarter !== book.quarter) return qp;
+            const read = qp.read_pages + delta;
+            return {
+              ...qp,
+              read_pages: read,
+              percent: qp.total_pages > 0 ? Math.round((read / qp.total_pages) * 100) : 0,
+            };
+          }),
+        };
+      });
 
       try {
         const res = await logShelfBookPages(bookId, {
@@ -569,18 +877,29 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const newLog = mapApiReadingLogToReadingLog(res.log);
 
         setBooks((prev) => prev.map((b) => (b.id === bookId ? updatedBook : b)));
-        setReadingLogs((prev) => [...prev, newLog]);
-        setAnalyticsSummary((prev) =>
-          prev
-            ? {
-                ...prev,
-                today_pages: res.today_pages,
-                current_streak: res.current_streak,
-                daily_goal: res.daily_goal,
-              }
-            : prev
+        setReadingLogs((prev) =>
+          prev.map((l) => (l.id === optimisticLogId ? newLog : l))
         );
-        void refreshAnalytics();
+        if (res.summary) {
+          setAnalyticsSummary(res.summary);
+          broadcastChange();
+        } else {
+          setAnalyticsSummary((prev) => {
+            if (!prev) return prev;
+            return {
+              ...prev,
+              today_pages: res.today_pages,
+              current_streak: res.current_streak,
+              daily_goal: res.daily_goal,
+              last_14_days: prev.last_14_days.map((pt, idx, arr) =>
+                idx === arr.length - 1
+                  ? { ...pt, pages: res.today_pages, goal_reached: res.goal_reached }
+                  : pt
+              ),
+            };
+          });
+          void refreshAnalytics();
+        }
 
         const metDailyGoalNow = prevTodayTotal < res.daily_goal && res.goal_reached;
         if (metDailyGoalNow) {
@@ -598,12 +917,17 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
           metDailyGoalNow,
         };
       } catch (err) {
-        const msg = err instanceof ApiError ? err.detail : "Betlarni saqlashda xatolik yuz berdi.";
-        pushToast(msg, 'error');
+        if (!(err instanceof ApiError && err.status === 401)) {
+          setBooks(prevBooks);
+          setReadingLogs(prevLogs);
+          setAnalyticsSummary(prevSummary);
+          const msg = err instanceof ApiError ? err.detail : "Betlarni saqlashda xatolik yuz berdi.";
+          pushToast(msg, 'error');
+        }
         return { added: 0, reachedBookEnd: false, metDailyGoalNow: false };
       }
     },
-    [books, todayPages, pushToast, refreshAnalytics]
+    [books, readingLogs, analyticsSummary, todayPages, pushToast, refreshAnalytics, broadcastChange]
   );
 
   const completeBook = useCallback(
@@ -613,6 +937,44 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
       const today = getLocalDateString();
       const remaining = Math.max(0, book.totalPages - book.currentPage);
+      const prevBooks = books;
+      const prevLogs = readingLogs;
+      const prevSummary = analyticsSummary;
+
+      // 0ms optimistic completion
+      const optimisticBooks = prevBooks.map((b) =>
+        b.id === bookId
+          ? {
+              ...b,
+              status: 'completed' as const,
+              currentPage: b.totalPages,
+              rating: payload.rating,
+              notes: payload.notes !== undefined ? payload.notes : b.notes,
+              rereadOnPaper: payload.rereadOnPaper,
+              completedAt: today,
+              startedAt: b.startedAt ?? today,
+              reserveCategory: null,
+            }
+          : b
+      );
+      setBooks(optimisticBooks);
+      setAnalyticsSummary((prev) => {
+        const next = applyBooksMetricsToSummary(prev, optimisticBooks);
+        if (!next || !payload.logRemainingPages || remaining <= 0) return next;
+        const nextToday = next.today_pages + remaining;
+        const loggedLast14 = next.logged_pages_last_14_days + remaining;
+        return {
+          ...next,
+          today_pages: nextToday,
+          logged_pages_last_14_days: loggedLast14,
+          avg_pages_per_day: Math.round((loggedLast14 / 14) * 10) / 10,
+          last_14_days: next.last_14_days.map((pt, idx, arr) =>
+            idx === arr.length - 1
+              ? { ...pt, pages: nextToday, goal_reached: nextToday >= next.daily_goal }
+              : pt
+          ),
+        };
+      });
 
       try {
         if (payload.logRemainingPages && remaining > 0) {
@@ -635,19 +997,26 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
           reserve_category: null,
         });
 
-        setBooks((prev) => prev.map((b) => (b.id === bookId ? updated : b)));
-        await refreshAnalytics();
+        const reconciledBooks = prevBooks.map((b) => (b.id === bookId ? updated : b));
+        setBooks(reconciledBooks);
+        setAnalyticsSummary((prev) => applyBooksMetricsToSummary(prev, reconciledBooks));
+        void refreshAnalytics();
         pushToast(
           `Tabriklaymiz! "${book.title}" o'qilgan kitoblar javoniga o'tkazildi.`,
           'success'
         );
       } catch (err) {
-        const msg =
-          err instanceof ApiError ? err.detail : "Kitobni yakunlashda xatolik yuz berdi.";
-        pushToast(msg, 'error');
+        if (!(err instanceof ApiError && err.status === 401)) {
+          setBooks(prevBooks);
+          setReadingLogs(prevLogs);
+          setAnalyticsSummary(prevSummary);
+          const msg =
+            err instanceof ApiError ? err.detail : "Kitobni yakunlashda xatolik yuz berdi.";
+          pushToast(msg, 'error');
+        }
       }
     },
-    [books, pushToast, refreshAnalytics]
+    [books, readingLogs, analyticsSummary, pushToast, refreshAnalytics]
   );
 
   const startReading = useCallback(
@@ -655,6 +1024,24 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const book = books.find((b) => b.id === bookId);
       if (!book) return;
       const today = getLocalDateString();
+      const prevBooks = books;
+      const prevSummary = analyticsSummary;
+
+      const optimisticBooks = prevBooks.map((b) =>
+        b.id === bookId
+          ? {
+              ...b,
+              status: 'reading' as const,
+              track: track ?? b.track ?? 'main',
+              startedAt: b.startedAt ?? today,
+              completedAt: null,
+              reserveCategory: null,
+              currentPage: b.status === 'completed' ? 0 : b.currentPage,
+            }
+          : b
+      );
+      setBooks(optimisticBooks);
+      setAnalyticsSummary((prev) => applyBooksMetricsToSummary(prev, optimisticBooks));
 
       try {
         const updated = await updateShelfBook(bookId, {
@@ -665,15 +1052,21 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
           reserve_category: null,
           current_page: book.status === 'completed' ? 0 : book.currentPage,
         });
-        setBooks((prev) => prev.map((b) => (b.id === bookId ? updated : b)));
-        await refreshAnalytics();
+        const reconciledBooks = prevBooks.map((b) => (b.id === bookId ? updated : b));
+        setBooks(reconciledBooks);
+        setAnalyticsSummary((prev) => applyBooksMetricsToSummary(prev, reconciledBooks));
+        void refreshAnalytics();
         pushToast(`"${book.title}" mutolaasi boshlandi!`, 'success');
       } catch (err) {
-        const msg = err instanceof ApiError ? err.detail : "Holatni yangilab bo'lmadi.";
-        pushToast(msg, 'error');
+        if (!(err instanceof ApiError && err.status === 401)) {
+          setBooks(prevBooks);
+          setAnalyticsSummary(prevSummary);
+          const msg = err instanceof ApiError ? err.detail : "Holatni yangilab bo'lmadi.";
+          pushToast(msg, 'error');
+        }
       }
     },
-    [books, pushToast, refreshAnalytics]
+    [books, analyticsSummary, pushToast, refreshAnalytics]
   );
 
   const moveToPlan = useCallback(
@@ -685,6 +1078,23 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         (b) => b.status === 'want_to_read' && b.quarter === quarter
       );
       const maxOrder = sameQuarter.reduce((max, b) => Math.max(max, b.priorityOrder ?? 0), 0);
+      const prevBooks = books;
+      const prevSummary = analyticsSummary;
+
+      const optimisticBooks = prevBooks.map((b) =>
+        b.id === bookId
+          ? {
+              ...b,
+              status: 'want_to_read' as const,
+              quarter,
+              reserveCategory: null,
+              track: b.track ?? 'main',
+              priorityOrder: maxOrder + 1,
+            }
+          : b
+      );
+      setBooks(optimisticBooks);
+      setAnalyticsSummary((prev) => applyBooksMetricsToSummary(prev, optimisticBooks));
 
       try {
         const updated = await updateShelfBook(bookId, {
@@ -694,15 +1104,21 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
           track: book.track ?? 'main',
           priority_order: maxOrder + 1,
         });
-        setBooks((prev) => prev.map((b) => (b.id === bookId ? updated : b)));
-        await refreshAnalytics();
+        const reconciledBooks = prevBooks.map((b) => (b.id === bookId ? updated : b));
+        setBooks(reconciledBooks);
+        setAnalyticsSummary((prev) => applyBooksMetricsToSummary(prev, reconciledBooks));
+        void refreshAnalytics();
         pushToast(`"${book.title}" ${QUARTER_LABELS[quarter]} rejasiga ko'chirildi.`, 'success');
       } catch (err) {
-        const msg = err instanceof ApiError ? err.detail : "Rejaga ko'chirib bo'lmadi.";
-        pushToast(msg, 'error');
+        if (!(err instanceof ApiError && err.status === 401)) {
+          setBooks(prevBooks);
+          setAnalyticsSummary(prevSummary);
+          const msg = err instanceof ApiError ? err.detail : "Rejaga ko'chirib bo'lmadi.";
+          pushToast(msg, 'error');
+        }
       }
     },
-    [books, pushToast, refreshAnalytics]
+    [books, analyticsSummary, pushToast, refreshAnalytics]
   );
 
   const reorderPlanBook = useCallback(
@@ -754,21 +1170,35 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         (b) => b.status === 'want_to_read' && b.quarter === quarter && b.id !== bookId
       );
       const maxOrder = sameQuarter.reduce((max, b) => Math.max(max, b.priorityOrder ?? 0), 0);
+      const prevBooks = books;
+      const prevSummary = analyticsSummary;
+
+      const optimisticBooks = prevBooks.map((b) =>
+        b.id === bookId ? { ...b, quarter, priorityOrder: maxOrder + 1 } : b
+      );
+      setBooks(optimisticBooks);
+      setAnalyticsSummary((prev) => applyBooksMetricsToSummary(prev, optimisticBooks));
 
       try {
         const updated = await updateShelfBook(bookId, {
           quarter,
           priority_order: maxOrder + 1,
         });
-        setBooks((prev) => prev.map((b) => (b.id === bookId ? updated : b)));
-        await refreshAnalytics();
+        const reconciledBooks = prevBooks.map((b) => (b.id === bookId ? updated : b));
+        setBooks(reconciledBooks);
+        setAnalyticsSummary((prev) => applyBooksMetricsToSummary(prev, reconciledBooks));
+        void refreshAnalytics();
         pushToast(`Kitob ${QUARTER_LABELS[quarter]}ga ko'chirildi.`, 'info');
       } catch (err) {
-        const msg = err instanceof ApiError ? err.detail : "Chorakni o'zgartirib bo'lmadi.";
-        pushToast(msg, 'error');
+        if (!(err instanceof ApiError && err.status === 401)) {
+          setBooks(prevBooks);
+          setAnalyticsSummary(prevSummary);
+          const msg = err instanceof ApiError ? err.detail : "Chorakni o'zgartirib bo'lmadi.";
+          pushToast(msg, 'error');
+        }
       }
     },
-    [books, pushToast, refreshAnalytics]
+    [books, analyticsSummary, pushToast, refreshAnalytics]
   );
 
   const addQuote = useCallback(

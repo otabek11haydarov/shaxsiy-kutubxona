@@ -61,6 +61,7 @@ class Settings(BaseSettings):
     allow_only_gmail: bool = True
     cookie_secure: bool = False
     cookie_samesite: str = ""
+    admin_emails: str = ""
 
     @property
     def async_database_url(self) -> str:
@@ -106,6 +107,14 @@ class Settings(BaseSettings):
             or os.getenv("RENDER", "").lower() == "true"
             or self.effective_cookie_samesite == "none"
         )
+
+    @property
+    def admin_email_set(self) -> set[str]:
+        return {
+            email.strip().lower()
+            for email in self.admin_emails.split(",")
+            if email.strip()
+        }
 
     @property
     def has_google_oauth_config(self) -> bool:

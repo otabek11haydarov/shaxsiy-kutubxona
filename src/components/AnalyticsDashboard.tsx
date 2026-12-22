@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   BookCheck,
@@ -53,6 +53,26 @@ const DONUT_COLORS = [
   '#6366F1',
   '#64748B',
 ];
+
+const FlashValue: React.FC<{ value: string | number; children: React.ReactNode }> = ({
+  value,
+  children,
+}) => {
+  const prevRef = useRef(value);
+  const [flash, setFlash] = useState(false);
+
+  useEffect(() => {
+    if (prevRef.current === value) return undefined;
+    prevRef.current = value;
+    setFlash(true);
+    const timer = window.setTimeout(() => setFlash(false), 800);
+    return () => window.clearTimeout(timer);
+  }, [value]);
+
+  return (
+    <span className={`inline-block tabular-nums ${flash ? 'kpi-flash' : ''}`}>{children}</span>
+  );
+};
 
 export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
   onNavigate,
@@ -302,7 +322,8 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
             </div>
           </div>
           <p className="mt-3 font-serif text-3xl font-bold text-primary tabular-nums">
-            {kpis.completedCount} <span className="text-base font-sans font-medium text-muted">ta</span>
+            <FlashValue value={kpis.completedCount}>{kpis.completedCount}</FlashValue>{' '}
+            <span className="text-base font-sans font-medium text-muted">ta</span>
           </p>
           <p className="mt-1.5 text-xs text-muted tabular-nums">
             {kpis.completedPaper} qog&apos;oz · {kpis.completedAudio} audio · {kpis.completedEbook} elektron
@@ -319,10 +340,13 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
             </div>
           </div>
           <p className="mt-3 font-serif text-3xl font-bold text-primary tabular-nums">
-            {kpis.totalReadPages.toLocaleString('ru-RU')}
+            <FlashValue value={kpis.totalReadPages}>
+              {kpis.totalReadPages.toLocaleString('ru-RU')}
+            </FlashValue>
           </p>
           <p className="mt-1.5 text-xs text-muted tabular-nums">
-            So&apos;nggi 14 kunda: +{kpis.pagesLast14} bet qayd etilgan
+            So&apos;nggi 14 kunda:{' '}
+            <FlashValue value={kpis.pagesLast14}>+{kpis.pagesLast14}</FlashValue> bet qayd etilgan
           </p>
         </div>
 
@@ -336,11 +360,12 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
             </div>
           </div>
           <p className="mt-3 font-serif text-3xl font-bold text-primary tabular-nums">
-            {kpis.dailyAverage}{' '}
+            <FlashValue value={kpis.dailyAverage}>{kpis.dailyAverage}</FlashValue>{' '}
             <span className="text-base font-sans font-medium text-muted">bet/kun</span>
           </p>
           <p className="mt-1.5 text-xs text-muted tabular-nums">
-            Kunlik me&apos;yor: {dailyGoal} bet · Ketma-ketlik: {streakDays} kun
+            Kunlik me&apos;yor: {dailyGoal} bet · Ketma-ketlik:{' '}
+            <FlashValue value={streakDays}>{streakDays}</FlashValue> kun
           </p>
         </div>
 
@@ -354,10 +379,13 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
             </div>
           </div>
           <p className="mt-3 font-serif text-3xl font-bold text-primary tabular-nums">
-            {kpis.yearlyPercent}%
+            <FlashValue value={kpis.yearlyPercent}>{kpis.yearlyPercent}%</FlashValue>
           </p>
           <p className="mt-1.5 text-xs text-muted tabular-nums">
-            {kpis.yearlyReadPages.toLocaleString('ru-RU')} / {kpis.yearlyTotalPages.toLocaleString('ru-RU')} bet ({kpis.yearlyBookCount} ta kitob)
+            <FlashValue value={kpis.yearlyReadPages}>
+              {kpis.yearlyReadPages.toLocaleString('ru-RU')}
+            </FlashValue>{' '}
+            / {kpis.yearlyTotalPages.toLocaleString('ru-RU')} bet ({kpis.yearlyBookCount} ta kitob)
           </p>
         </div>
       </section>

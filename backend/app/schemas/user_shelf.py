@@ -29,6 +29,7 @@ class UserRead(BaseModel):
     full_name: str
     avatar_url: str | None = None
     role: UserRole = UserRole.user
+    is_active: bool = True
     daily_page_goal: int = 20
 
 
@@ -168,18 +169,6 @@ class LogPagesRequest(BaseModel):
     duration_minutes: int | None = Field(default=None, gt=0, le=1440)
 
 
-class LogPagesResponse(BaseModel):
-    user_book_id: uuid.UUID
-    current_page: int
-    total_pages: int
-    today_pages: int
-    daily_goal: int
-    goal_reached: bool
-    current_streak: int
-    user_book: UserBookRead
-    log: ReadingLogRead
-
-
 class DailyReadingPoint(BaseModel):
     date: date
     pages: int
@@ -219,3 +208,16 @@ class AnalyticsSummaryResponse(BaseModel):
     last_14_days: list[DailyReadingPoint]
     genre_breakdown: list[GenreBreakdownItem]
     quarterly_progress: list[QuarterlyProgressItem]
+
+
+class LogPagesResponse(BaseModel):
+    user_book_id: uuid.UUID
+    current_page: int
+    total_pages: int
+    today_pages: int
+    daily_goal: int
+    goal_reached: bool
+    current_streak: int
+    user_book: UserBookRead
+    log: ReadingLogRead
+    summary: AnalyticsSummaryResponse | None = None

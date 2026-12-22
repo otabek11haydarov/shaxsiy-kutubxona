@@ -370,6 +370,7 @@ export interface ApiLogPagesResponse {
   current_streak: number;
   user_book: ApiUserBook;
   log: ApiReadingLog;
+  summary?: AnalyticsSummary;
 }
 
 export interface ApiBulkImportResponse {
@@ -671,4 +672,307 @@ export async function fetchAnalyticsSummary(todayStr: string): Promise<Analytics
     );
   }
   return (await res.json()) as AnalyticsSummary;
+}
+
+// =========================================================================
+// Stage 3 Bootstrap & Protected Admin Panel APIs
+// =========================================================================
+
+export interface ApiBootstrapResponse {
+  user: AuthUser;
+  shelves: ApiUserBook[];
+  logs: ApiReadingLog[];
+  summary: AnalyticsSummary;
+}
+
+export interface BootstrapData {
+  user: AuthUser;
+  books: Book[];
+  logs: ReadingLog[];
+  summary: AnalyticsSummary;
+}
+
+export async function fetchBootstrap(
+  todayStr: string,
+  options?: { notifyUnauthorized?: boolean }
+): Promise<BootstrapData | null> {
+  try {
+    const params = new URLSearchParams({ today: todayStr });
+    const res = await apiFetch(`/bootstrap?${params.toString()}`, {
+      method: 'GET',
+      skipUnauthorizedEvent: !options?.notifyUnauthorized,
+    });
+    if (res.status === 401) return null;
+    if (!res.ok) {
+      throw new ApiError(
+        res.status,
+        await extractErrorDetail(res, "Kutubxona ma'lumotlarini yuklab bo'lmadi.")
+      );
+    }
+    const data = (await res.json()) as ApiBootstrapResponse;
+    return {
+      user: data.user,
+      books: data.shelves.map(mapApiUserBookToBook),
+      logs: data.logs.map(mapApiReadingLogToReadingLog),
+      summary: data.summary,
+    };
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    return null;
+  }
+}
+
+export interface AdminOverview {
+  total_users: number;
+  active_sessions: number;
+  books_by_status: {
+    verified: number;
+    pending: number;
+    rejected: number;
+  };
+  unresolved_errors_24h: number;
+  total_errors_24h: number;
+}
+
+export interface AdminBookItem {
+  id: string;
+  title: string;
+  authors: CatalogAuthorBrief[];
+  genres: CatalogGenreBrief[];
+  isbn_13: string | null;
+  google_books_id: string | null;
+  default_pages: number | null;
+  language: string;
+  published_year: number | null;
+  difficulty: 'easy' | 'medium' | 'heavy';
+  description: string | null;
+  cover_url: string | null;
+  cover_source: string;
+  verification_status: 'verified' | 'pending' | 'rejected';
+  readers_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminPaginatedBooks {
+  items: AdminBookItem[];
+  total: number;
+  page: number;
+  page_size: number;
+}
+
+export interface AdminUserItem {
+  id: string;
+  email: string;
+  full_name: string;
+  avatar_url: string | null;
+  role: 'user' | 'admin';
+  is_active: boolean;
+  daily_page_goal: number;
+  books_count: number;
+  active_sessions_count: number;
+  created_at: string;
+  last_login_at: string;
+}
+
+export interface AdminSessionItem {
+  id: string;
+  user_id: string;
+  user_email: string;
+  user_full_name: string;
+  ip_address: string | null;
+  user_agent: string | null;
+  device_label: string | null;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+  revoked_at: string | null;
+  is_current: boolean;
+}
+
+export interface AdminErrorLogItem {
+  id: string;
+  request_id: string;
+  user_id: string | null;
+  user_email: string | null;
+  method: string;
+  path: string;
+  status_code: number;
+  error_type: string;
+  message: string;
+  stack_trace: string | null;
+  ip_address: string | null;
+  user_agent: string | null;
+  duration_ms: number | null;
+  resolved: boolean;
+  created_at: string;
+}
+
+export interface AdminAuditLogItem {
+  id: string;
+  admin_user_id: string | null;
+  admin_email: string | null;
+  admin_name: string | null;
+  action: string;
+  target_type: string;
+  target_id: string;
+  details: Record<string, unknown> | null;
+  created_at: string;
+}
+
+export async function fetchAdminOverview(): Promise<AdminOverview> {
+  const res = await apiFetch('/admin/overview', { method: 'GET' });
+  if (!res.ok) {
+    throw new ApiError(res.status, await extractErrorDetail(res, "Umumiy holatni yuklab bo'lmadi."));
+  }
+  return (await res.json()) as AdminOverview;
+}
+
+export async function fetchAdminBooks(params: {
+  status?: '' | 'verified' | 'pending' | 'rejected';
+  q?: string;
+  page?: number;
+  page_size?: number;
+}): Promise<AdminPaginatedBooks> {
+  const qs = new URLSearchParams();
+  if (params.status) qs.set('status', params.status);
+  if (params.q?.trim()) qs.set('q', params.q.trim());
+  if (params.page) qs.set('page', String(params.page));
+  if (params.page_size) qs.set('page_size', String(params.page_size));
+  const res = await apiFetch(`/admin/books?${qs.toString()}`, { method: 'GET' });
+  if (!res.ok) {
+    throw new ApiError(res.status, await extractErrorDetail(res, "Katalog kitoblarini yuklab bo'lmadi."));
+  }
+  return (await res.json()) as AdminPaginatedBooks;
+}
+
+export async function updateAdminBook(
+  bookId: string,
+  payload: {
+    verification_status?: 'verified' | 'pending' | 'rejected';
+    title?: string;
+    difficulty?: 'easy' | 'medium' | 'heavy';
+    default_pages?: number;
+    cover_url?: string | null;
+  }
+): Promise<AdminBookItem> {
+  const res = await apiFetch(`/admin/books/${bookId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new ApiError(res.status, await extractErrorDetail(res, "Kitobni yangilab bo'lmadi."));
+  }
+  return (await res.json()) as AdminBookItem;
+}
+
+export async function deleteAdminBook(bookId: string): Promise<void> {
+  const res = await apiFetch(`/admin/books/${bookId}`, { method: 'DELETE' });
+  if (!res.ok) {
+    throw new ApiError(res.status, await extractErrorDetail(res, "Kitobni o'chirib bo'lmadi."));
+  }
+}
+
+export async function fetchAdminUsers(q = ''): Promise<AdminUserItem[]> {
+  const qs = new URLSearchParams();
+  if (q.trim()) qs.set('q', q.trim());
+  const res = await apiFetch(`/admin/users${qs.toString() ? `?${qs.toString()}` : ''}`, {
+    method: 'GET',
+  });
+  if (!res.ok) {
+    throw new ApiError(res.status, await extractErrorDetail(res, "Foydalanuvchilarni yuklab bo'lmadi."));
+  }
+  return (await res.json()) as AdminUserItem[];
+}
+
+export async function updateAdminUser(
+  userId: string,
+  payload: { role?: 'user' | 'admin'; is_active?: boolean }
+): Promise<AdminUserItem> {
+  const res = await apiFetch(`/admin/users/${userId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new ApiError(res.status, await extractErrorDetail(res, "Foydalanuvchini yangilab bo'lmadi."));
+  }
+  return (await res.json()) as AdminUserItem;
+}
+
+export async function fetchAdminSessions(activeOnly = true): Promise<AdminSessionItem[]> {
+  const res = await apiFetch(`/admin/sessions?active_only=${activeOnly ? 'true' : 'false'}`, {
+    method: 'GET',
+  });
+  if (!res.ok) {
+    throw new ApiError(res.status, await extractErrorDetail(res, "Sessiyalarni yuklab bo'lmadi."));
+  }
+  return (await res.json()) as AdminSessionItem[];
+}
+
+export async function revokeAdminSession(sessionId: string): Promise<AdminSessionItem> {
+  const res = await apiFetch(`/admin/sessions/${sessionId}/revoke`, { method: 'POST' });
+  if (!res.ok) {
+    throw new ApiError(res.status, await extractErrorDetail(res, "Sessiyani bekor qilib bo'lmadi."));
+  }
+  return (await res.json()) as AdminSessionItem;
+}
+
+export async function fetchAdminErrors(params: {
+  status_code?: number;
+  resolved?: boolean;
+  limit?: number;
+} = {}): Promise<AdminErrorLogItem[]> {
+  const qs = new URLSearchParams();
+  if (params.status_code !== undefined) qs.set('status_code', String(params.status_code));
+  if (params.resolved !== undefined) qs.set('resolved', params.resolved ? 'true' : 'false');
+  qs.set('limit', String(params.limit ?? 50));
+  const res = await apiFetch(`/admin/errors?${qs.toString()}`, { method: 'GET' });
+  if (!res.ok) {
+    throw new ApiError(res.status, await extractErrorDetail(res, "Xatolik loglarini yuklab bo'lmadi."));
+  }
+  return (await res.json()) as AdminErrorLogItem[];
+}
+
+export async function resolveAdminError(
+  errorId: string,
+  resolved: boolean
+): Promise<AdminErrorLogItem> {
+  const res = await apiFetch(`/admin/errors/${errorId}/resolve`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ resolved }),
+  });
+  if (!res.ok) {
+    throw new ApiError(res.status, await extractErrorDetail(res, "Xatolik holatini yangilab bo'lmadi."));
+  }
+  return (await res.json()) as AdminErrorLogItem;
+}
+
+export async function downloadAdminErrorsCsv(): Promise<void> {
+  const res = await apiFetch('/admin/errors/export', {
+    method: 'GET',
+    headers: { Accept: 'text/csv' },
+  });
+  if (!res.ok) {
+    throw new ApiError(res.status, await extractErrorDetail(res, "CSV faylni yuklab bo'lmadi."));
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'error_logs.csv';
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+export async function fetchAdminAuditLogs(limit = 50): Promise<AdminAuditLogItem[]> {
+  const res = await apiFetch(`/admin/audit-logs?limit=${limit}`, { method: 'GET' });
+  if (!res.ok) {
+    throw new ApiError(res.status, await extractErrorDetail(res, "Audit tarixini yuklab bo'lmadi."));
+  }
+  return (await res.json()) as AdminAuditLogItem[];
 }
