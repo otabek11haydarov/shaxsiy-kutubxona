@@ -124,7 +124,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
         dailyAverage: analyticsSummary.avg_pages_per_day,
         yearlyTotalPages: analyticsSummary.yearly_plan_total_pages,
         yearlyReadPages: analyticsSummary.yearly_plan_read_pages,
-        yearlyPercent: analyticsSummary.yearly_plan_percent,
+        yearlyPercent: Math.round(analyticsSummary.yearly_plan_percent * 10) / 10,
         yearlyBookCount: analyticsSummary.yearly_plan_book_count,
       };
     }
@@ -144,15 +144,15 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
       .reduce((sum, log) => sum + log.pages, 0);
     const dailyAverage = Math.round((pagesLast14 / 14) * 10) / 10;
 
-    // 1-Year Plan books: every book linked to Q1-Q4 (planned, reading, or completed from plan)
-    const yearlyBooks = books.filter((b) => b.quarter !== null);
+    // 1-Year Plan books: every book linked to Q1-Q4 plus active reading books
+    const yearlyBooks = books.filter((b) => b.quarter !== null || b.status === 'reading');
     const yearlyTotalPages = yearlyBooks.reduce((sum, b) => sum + b.totalPages, 0);
     const yearlyReadPages = yearlyBooks.reduce(
       (sum, b) => sum + (b.status === 'completed' ? b.totalPages : b.currentPage),
       0
     );
     const yearlyPercent =
-      yearlyTotalPages > 0 ? Math.round((yearlyReadPages / yearlyTotalPages) * 100) : 0;
+      yearlyTotalPages > 0 ? Math.round((yearlyReadPages / yearlyTotalPages) * 1000) / 10 : 0;
 
     return {
       completedCount,

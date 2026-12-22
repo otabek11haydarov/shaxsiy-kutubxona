@@ -352,11 +352,9 @@ export const BookModal: React.FC<BookModalProps> = ({
       format,
       track: status === 'reading' || status === 'want_to_read' ? track : editingBook?.track ?? null,
       quarter:
-        status === 'want_to_read'
+        status === 'want_to_read' || status === 'reading'
           ? quarter
-          : status === 'reading'
-            ? editingBook?.quarter ?? quarter
-            : editingBook?.quarter ?? null,
+          : editingBook?.quarter ?? null,
       reserveCategory: status === 'reserve' ? reserveCategory : null,
       totalPages: parsedTotal,
       currentPage: status === 'completed' ? parsedTotal : status === 'reading' ? parsedCurrent : 0,
@@ -765,6 +763,23 @@ export const BookModal: React.FC<BookModalProps> = ({
                     onChange={(e) => setCurrentPage(e.target.value)}
                     className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary tabular-nums focus:border-accent focus:outline-none"
                   />
+                </div>
+                <div className="sm:col-span-2">
+                  <label htmlFor="book-reading-quarter" className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5">
+                    Yillik reja choragi
+                  </label>
+                  <select
+                    id="book-reading-quarter"
+                    value={quarter}
+                    onChange={(e) => setQuarter(e.target.value as Quarter)}
+                    className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-accent focus:outline-none"
+                  >
+                    {QUARTER_ORDER.map((q) => (
+                      <option key={q} value={q}>
+                        {QUARTER_LABELS[q]}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </>
             )}

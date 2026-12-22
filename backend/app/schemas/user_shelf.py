@@ -204,7 +204,7 @@ class AnalyticsSummaryResponse(BaseModel):
     yearly_plan_read_pages: int
     yearly_plan_total_pages: int
     yearly_plan_book_count: int
-    yearly_plan_percent: int
+    yearly_plan_percent: float
     last_14_days: list[DailyReadingPoint]
     genre_breakdown: list[GenreBreakdownItem]
     quarterly_progress: list[QuarterlyProgressItem]

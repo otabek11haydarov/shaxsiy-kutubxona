@@ -491,36 +491,36 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
     expect(await screen.findByText(/Audit tarixi/i)).toBeInTheDocument();
   });
 
-  it('6. Hozir o‘qiyotganlarimdan +20 bet bosib Bosh sahifaga o‘tganda barcha 4 KPI karta F5 siz darhol yangilanadi', async () => {
+  it('6. Hozir o‘qiyotganlarimdan +20 bet bosib Bosh sahifaga o‘tganda barcha 4 KPI karta (0.1% aniqlikda) F5 siz darhol yangilanadi', async () => {
     const user = userEvent.setup({ delay: null });
-    const q1Book = makeApiUserBook({ current_page: 40, total_pages: 200, quarter: 'Q1' });
+    const q1Book = makeApiUserBook({ current_page: 144, total_pages: 254, quarter: 'Q1' });
     const initialSummary = makeAnalyticsSummary({
       completed_count: 0,
       completed_by_format: { paper: 0, audio: 0, ebook: 0 },
-      total_pages_read: 40,
-      logged_pages_last_14_days: 20,
+      total_pages_read: 194,
+      logged_pages_last_14_days: 194,
       today_pages: 10,
       daily_goal: 20,
       current_streak: 4,
-      avg_pages_per_day: 1.4,
-      yearly_plan_read_pages: 40,
-      yearly_plan_total_pages: 200,
-      yearly_plan_book_count: 1,
-      yearly_plan_percent: 20,
+      avg_pages_per_day: 13.9,
+      yearly_plan_read_pages: 194,
+      yearly_plan_total_pages: 7469,
+      yearly_plan_book_count: 24,
+      yearly_plan_percent: 2.6,
     });
     const updatedSummary = makeAnalyticsSummary({
       completed_count: 0,
       completed_by_format: { paper: 0, audio: 0, ebook: 0 },
-      total_pages_read: 60,
-      logged_pages_last_14_days: 40,
+      total_pages_read: 214,
+      logged_pages_last_14_days: 214,
       today_pages: 30,
       daily_goal: 20,
       current_streak: 5,
-      avg_pages_per_day: 2.9,
-      yearly_plan_read_pages: 60,
-      yearly_plan_total_pages: 200,
-      yearly_plan_book_count: 1,
-      yearly_plan_percent: 30,
+      avg_pages_per_day: 15.3,
+      yearly_plan_read_pages: 214,
+      yearly_plan_total_pages: 7469,
+      yearly_plan_book_count: 24,
+      yearly_plan_percent: 2.9,
     });
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -536,11 +536,11 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
         });
       }
       if (url.includes('/log-pages') && method === 'POST') {
-        const updatedBook = { ...q1Book, current_page: 60 };
+        const updatedBook = { ...q1Book, current_page: 164 };
         return jsonResponse({
           user_book_id: updatedBook.id,
-          current_page: 60,
-          total_pages: 200,
+          current_page: 164,
+          total_pages: 254,
           today_pages: 30,
           daily_goal: 20,
           goal_reached: true,
@@ -568,11 +568,11 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
 
     renderWithOAuth();
 
-    // Verify initial KPIs on Dashboard
+    // Verify initial KPIs on Dashboard (2.6%)
     const initialKpis = await screen.findByRole('region', { name: /Asosiy ko'rsatkichlar/i });
-    expect(within(initialKpis).getByText('20%')).toBeInTheDocument();
-    expect(within(initialKpis).getByText('+20')).toBeInTheDocument();
-    expect(within(initialKpis).getByText('1.4')).toBeInTheDocument();
+    expect(within(initialKpis).getByText('2.6%')).toBeInTheDocument();
+    expect(within(initialKpis).getByText('+194')).toBeInTheDocument();
+    expect(within(initialKpis).getByText('13.9')).toBeInTheDocument();
 
     // Navigate to ReadingShelf ("Hozir o'qiyotganlarim") and click +20 bet
     const readingNavBtns = screen.getAllByRole('button', { name: /Hozir o'qiyotganlarim/i });
@@ -582,7 +582,7 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
       await screen.findByRole('heading', { level: 3, name: /Qissasi Rabg'uziy \(1-qism\)/i })
     ).closest('article')!;
     await user.click(within(card).getByRole('button', { name: /20 bet/i }));
-    expect(await within(card).findByText('(60 / 254 bet)').catch(() => within(card).findByText('(60 / 200 bet)'))).toBeInTheDocument();
+    expect(await within(card).findByText('(164 / 254 bet)')).toBeInTheDocument();
 
     // Switch back to Dashboard ("Bosh sahifa & Statistika") without page reload
     const dashboardNavBtns = screen.getAllByRole('button', { name: /Bosh sahifa & Statistika/i });
@@ -590,10 +590,10 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
 
     const updatedKpis = await screen.findByRole('region', { name: /Asosiy ko'rsatkichlar/i });
     expect(within(updatedKpis).getByText('0')).toBeInTheDocument();
-    expect(within(updatedKpis).getAllByText('60').length).toBeGreaterThanOrEqual(2);
-    expect(within(updatedKpis).getByText('+40')).toBeInTheDocument();
-    expect(within(updatedKpis).getByText('2.9')).toBeInTheDocument();
+    expect(within(updatedKpis).getAllByText('214').length).toBeGreaterThanOrEqual(2);
+    expect(within(updatedKpis).getByText('+214')).toBeInTheDocument();
+    expect(within(updatedKpis).getByText('15.3')).toBeInTheDocument();
     expect(within(updatedKpis).getByText('5')).toBeInTheDocument();
-    expect(within(updatedKpis).getByText('30%')).toBeInTheDocument();
+    expect(within(updatedKpis).getByText('2.9%')).toBeInTheDocument();
   });
 });

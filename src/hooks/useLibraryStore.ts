@@ -155,10 +155,6 @@ function applyBooksMetricsToSummary(
     completedBooks.reduce((sum, b) => sum + b.totalPages, 0) +
     readingBooks.reduce((sum, b) => sum + b.currentPage, 0);
 
-  let yearlyReadPages = 0;
-  let yearlyTotalPages = 0;
-  let yearlyBookCount = 0;
-
   const quarterlyProgress = QUARTER_ORDER.map((q) => {
     const qBooks = nextBooks.filter((b) => b.quarter === q);
     const qTotal = qBooks.reduce((sum, b) => sum + b.totalPages, 0);
@@ -167,9 +163,6 @@ function applyBooksMetricsToSummary(
       0
     );
     const qDone = qBooks.filter((b) => b.status === 'completed').length;
-    yearlyBookCount += qBooks.length;
-    yearlyTotalPages += qTotal;
-    yearlyReadPages += qRead;
     return {
       quarter: q,
       book_count: qBooks.length,
@@ -180,8 +173,15 @@ function applyBooksMetricsToSummary(
     };
   });
 
+  const yearlyBooks = nextBooks.filter((b) => b.quarter !== null || b.status === 'reading');
+  const yearlyBookCount = yearlyBooks.length;
+  const yearlyTotalPages = yearlyBooks.reduce((sum, b) => sum + b.totalPages, 0);
+  const yearlyReadPages = yearlyBooks.reduce(
+    (sum, b) => sum + (b.status === 'completed' ? b.totalPages : b.currentPage),
+    0
+  );
   const yearlyPercent =
-    yearlyTotalPages > 0 ? Math.round((yearlyReadPages / yearlyTotalPages) * 100) : 0;
+    yearlyTotalPages > 0 ? Math.round((yearlyReadPages / yearlyTotalPages) * 1000) / 10 : 0;
 
   const genreMap = new Map<
     string,
@@ -241,7 +241,7 @@ function mapBookToBulkImportItem(book: Partial<Book>, fallbackIndex: number): Bu
   const validQuarters: Quarter[] = ['Q1', 'Q2', 'Q3', 'Q4'];
   const quarter: Quarter | null = validQuarters.includes(book.quarter as Quarter)
     ? (book.quarter as Quarter)
-    : status === 'want_to_read'
+    : status === 'want_to_read' || status === 'reading'
       ? 'Q1'
       : null;
 
@@ -844,7 +844,8 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
             ? prev.current_streak + 1
             : prev.current_streak;
         const loggedLast14 = prev.logged_pages_last_14_days + actualAdded;
-        const yearlyRead = book.quarter
+        const inYearlyPlan = Boolean(book.quarter) || book.status === 'reading';
+        const yearlyRead = inYearlyPlan
           ? prev.yearly_plan_read_pages + delta
           : prev.yearly_plan_read_pages;
         return {
@@ -857,7 +858,7 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
           yearly_plan_read_pages: yearlyRead,
           yearly_plan_percent:
             prev.yearly_plan_total_pages > 0
-              ? Math.round((yearlyRead / prev.yearly_plan_total_pages) * 100)
+              ? Math.round((yearlyRead / prev.yearly_plan_total_pages) * 1000) / 10
               : 0,
           last_14_days: prev.last_14_days.map((pt, idx, arr) =>
             idx === arr.length - 1
@@ -1048,6 +1049,7 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
               ...b,
               status: 'reading' as const,
               track: track ?? b.track ?? 'main',
+              quarter: b.quarter ?? 'Q1',
               startedAt: b.startedAt ?? today,
               completedAt: null,
               reserveCategory: null,
@@ -1062,6 +1064,7 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const updated = await updateShelfBook(bookId, {
           status: 'reading',
           track: track ?? book.track ?? 'main',
+          quarter: book.quarter ?? 'Q1',
           started_at: book.startedAt ?? today,
           completed_at: null,
           reserve_category: null,

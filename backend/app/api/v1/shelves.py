@@ -27,6 +27,7 @@ from app.models.catalog import (
 )
 from app.models.user_shelf import (
     BookQuote,
+    Quarter,
     ReadingLog,
     ShelfStatus,
     User,
@@ -219,8 +220,12 @@ async def add_to_shelf(
 
     started_at = payload.started_at
     completed_at = payload.completed_at
-    if payload.status == ShelfStatus.reading and started_at is None:
-        started_at = today
+    effective_quarter = payload.quarter
+    if payload.status == ShelfStatus.reading:
+        if started_at is None:
+            started_at = today
+        if effective_quarter is None:
+            effective_quarter = Quarter.Q1
     if payload.status == ShelfStatus.completed and completed_at is None:
         completed_at = today
 
@@ -230,7 +235,7 @@ async def add_to_shelf(
         status=payload.status,
         format=payload.format,
         track=payload.track,
-        quarter=payload.quarter,
+        quarter=effective_quarter,
         reserve_category=payload.reserve_category,
         priority_order=payload.priority_order,
         total_pages=total_pages,
@@ -380,8 +385,12 @@ async def bulk_import_shelves(
         )
         started_at = item.started_at
         completed_at = item.completed_at
-        if item.status == ShelfStatus.reading and started_at is None:
-            started_at = today
+        effective_quarter = item.quarter
+        if item.status == ShelfStatus.reading:
+            if started_at is None:
+                started_at = today
+            if effective_quarter is None:
+                effective_quarter = Quarter.Q1
         if item.status == ShelfStatus.completed and completed_at is None:
             completed_at = today
 
@@ -391,7 +400,7 @@ async def bulk_import_shelves(
             status=item.status,
             format=item.format,
             track=item.track,
-            quarter=item.quarter,
+            quarter=effective_quarter,
             reserve_category=item.reserve_category,
             priority_order=item.priority_order,
             total_pages=total_pages,
@@ -496,6 +505,8 @@ async def update_shelf_book(
     if user_book.status == ShelfStatus.reading:
         if user_book.started_at is None and "started_at" not in fields_set:
             user_book.started_at = today
+        if user_book.quarter is None and "quarter" not in fields_set:
+            user_book.quarter = Quarter.Q1
         if previous_status == ShelfStatus.completed and "completed_at" not in fields_set:
             user_book.completed_at = None
     elif user_book.status == ShelfStatus.completed:

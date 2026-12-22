@@ -123,9 +123,6 @@ def build_analytics_summary(
 
     # Quarterly progress (Q1-Q4)
     quarterly_progress: list[QuarterlyProgressItem] = []
-    yearly_plan_read_pages = 0
-    yearly_plan_total_pages = 0
-    yearly_plan_book_count = 0
 
     for q in (Quarter.Q1, Quarter.Q2, Quarter.Q3, Quarter.Q4):
         q_books = [ub for ub in user_books if ub.quarter == q]
@@ -136,10 +133,6 @@ def build_analytics_summary(
         )
         q_done = sum(1 for b in q_books if b.status == ShelfStatus.completed)
         q_pct = round((q_read_pages / q_total_pages) * 100) if q_total_pages > 0 else 0
-
-        yearly_plan_book_count += len(q_books)
-        yearly_plan_total_pages += q_total_pages
-        yearly_plan_read_pages += q_read_pages
 
         quarterly_progress.append(
             QuarterlyProgressItem(
@@ -152,10 +145,23 @@ def build_analytics_summary(
             )
         )
 
+    # Yearly plan includes all Q1-Q4 books plus any active reading book (even if quarter is unset)
+    yearly_books = [
+        ub
+        for ub in user_books
+        if ub.quarter is not None or ub.status == ShelfStatus.reading
+    ]
+    yearly_plan_book_count = len(yearly_books)
+    yearly_plan_total_pages = sum(b.total_pages for b in yearly_books)
+    yearly_plan_read_pages = sum(
+        b.total_pages if b.status == ShelfStatus.completed else b.current_page
+        for b in yearly_books
+    )
+
     yearly_plan_percent = (
-        round((yearly_plan_read_pages / yearly_plan_total_pages) * 100)
+        round((yearly_plan_read_pages / yearly_plan_total_pages) * 100, 1)
         if yearly_plan_total_pages > 0
-        else 0
+        else 0.0
     )
 
     return AnalyticsSummaryResponse(
