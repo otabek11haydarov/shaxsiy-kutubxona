@@ -6,7 +6,7 @@ export type BookTrack = 'main' | 'parallel';
 
 export type Quarter = 'Q1' | 'Q2' | 'Q3' | 'Q4';
 
-export type ReserveCategory = 'year2' | 'paper_reread' | 'free_time';
+export type ReserveCategory = 'year2' | 'paper_reread' | 'free_time' | 'parallel';
 
 export type ActiveView =
   | 'dashboard'
@@ -131,6 +131,7 @@ export const RESERVE_LABELS: Record<ReserveCategory, string> = {
   year2: '2-yil asosiy',
   paper_reread: "Qog'ozda qayta o'qish",
   free_time: "Bo'sh vaqt",
+  parallel: 'Parallel',
 };
 
 export const GENRE_OPTIONS: string[] = [
@@ -235,13 +236,27 @@ export function isPaperRereadBook(book: Book): boolean {
   );
 }
 
+export function isParallelShelfBook(book: Book): boolean {
+  return (
+    (book.status === 'reserve' && book.reserveCategory === 'parallel') ||
+    ((book.status === 'reading' || book.status === 'want_to_read') && book.track === 'parallel')
+  );
+}
+
 export function matchesReserveTab(book: Book, tab: ReserveCategory): boolean {
   if (tab === 'paper_reread') {
     return isPaperRereadBook(book);
+  }
+  if (tab === 'parallel') {
+    return isParallelShelfBook(book);
   }
   return book.status === 'reserve' && (book.reserveCategory ?? 'free_time') === tab;
 }
 
 export function isReserveShelfBook(book: Book): boolean {
-  return book.status === 'reserve' || (book.status === 'completed' && book.rereadOnPaper === true);
+  return (
+    book.status === 'reserve' ||
+    (book.status === 'completed' && book.rereadOnPaper === true) ||
+    ((book.status === 'reading' || book.status === 'want_to_read') && book.track === 'parallel')
+  );
 }

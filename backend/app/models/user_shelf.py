@@ -62,6 +62,7 @@ class ReserveCategory(str, enum.Enum):
     year2 = "year2"
     paper_reread = "paper_reread"
     free_time = "free_time"
+    parallel = "parallel"
 
 
 class User(Base):

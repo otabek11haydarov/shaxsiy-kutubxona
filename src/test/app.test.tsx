@@ -759,4 +759,130 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
     await user.click(readingNavBtns[0]);
     expect(await screen.findByText('(0 / 416 bet)')).toBeInTheDocument();
   });
+
+  it('8. Zaxira javonidagi 4-bo‘lim (Parallel) ham parallel toifali zaxira, ham parallel track kitoblarini ko‘rsatadi', async () => {
+    const user = userEvent.setup({ delay: null });
+    let parallelReserve = makeApiUserBook({
+      id: 'ub-par-res',
+      book_id: 'book-par-res',
+      status: 'reserve',
+      format: 'paper',
+      track: 'parallel',
+      quarter: null,
+      reserve_category: 'parallel',
+      total_pages: 320,
+      current_page: 0,
+      reread_on_paper: false,
+      book: {
+        id: 'book-par-res',
+        title: 'Parallel Zaxira Kitobi',
+        authors: [{ id: 'a-p1', name: 'Test Muallif', role: 'author' }],
+        genres: [{ slug: 'tarix', name_uz: 'Tarix', is_primary: true }],
+        default_pages: 320,
+        difficulty: 'medium',
+        cover_url: null,
+        verification_status: 'verified',
+      },
+    });
+    const parallelReading = makeApiUserBook({
+      id: 'ub-par-read',
+      book_id: 'book-par-read',
+      status: 'reading',
+      format: 'paper',
+      track: 'parallel',
+      quarter: 'Q1',
+      reserve_category: null,
+      total_pages: 600,
+      current_page: 254,
+      reread_on_paper: false,
+      book: {
+        id: 'book-par-read',
+        title: 'Tarixi Muhammadiy',
+        authors: [{ id: 'a-p2', name: "Alixonto'ra Sog'uniy", role: 'author' }],
+        genres: [{ slug: 'diniy-tarixiy', name_uz: 'Diniy-tarixiy', is_primary: true }],
+        default_pages: 600,
+        difficulty: 'heavy',
+        cover_url: null,
+        verification_status: 'verified',
+      },
+    });
+    const freeTimeBook = makeApiUserBook({
+      id: 'ub-free',
+      book_id: 'book-free',
+      status: 'reserve',
+      format: 'paper',
+      track: 'parallel',
+      quarter: null,
+      reserve_category: 'free_time',
+      total_pages: 450,
+      current_page: 0,
+      reread_on_paper: false,
+      book: {
+        id: 'book-free',
+        title: 'Odamiylik mulki',
+        authors: [{ id: 'a-p3', name: 'Tohir Malik', role: 'author' }],
+        genres: [{ slug: 'diniy-marifiy', name_uz: "Diniy-ma'rifiy", is_primary: true }],
+        default_pages: 450,
+        difficulty: 'medium',
+        cover_url: null,
+        verification_status: 'verified',
+      },
+    });
+
+    let lastPatchBody: Record<string, unknown> | null = null;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method || 'GET').toUpperCase();
+
+      if (url.includes('/bootstrap')) {
+        return jsonResponse({
+          user: MOCK_USER,
+          shelves: [parallelReserve, parallelReading, freeTimeBook],
+          logs: [],
+          summary: makeAnalyticsSummary(),
+        });
+      }
+      if (url.endsWith('/shelves/ub-par-res') && method === 'PATCH') {
+        lastPatchBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        parallelReserve = {
+          ...parallelReserve,
+          status: String(lastPatchBody.status ?? parallelReserve.status),
+          track: String(lastPatchBody.track ?? parallelReserve.track),
+          reserve_category: null,
+        };
+        return jsonResponse(parallelReserve);
+      }
+      if (url.includes('/analytics/summary')) {
+        return jsonResponse(makeAnalyticsSummary());
+      }
+      return jsonResponse({}, 404);
+    });
+
+    renderWithOAuth();
+
+    // Total reserve badge = 3 (1 free_time + 2 parallel, zero double-counting)
+    const reserveNavBtns = await screen.findAllByRole('button', { name: /Zaxira javoni/i });
+    expect(within(reserveNavBtns[0]).getByText('3')).toBeInTheDocument();
+
+    await user.click(reserveNavBtns[0]);
+    const freeTab = await screen.findByRole('tab', { name: /Bo'sh vaqt/i });
+    expect(within(freeTab).getByText('1')).toBeInTheDocument();
+
+    const parallelTab = screen.getByRole('tab', { name: /Parallel/i });
+    expect(within(parallelTab).getByText('2')).toBeInTheDocument();
+    await user.click(parallelTab);
+
+    expect(await screen.findByRole('heading', { level: 3, name: 'Tarixi Muhammadiy' })).toBeInTheDocument();
+    const parResCard = screen
+      .getByRole('heading', { level: 3, name: 'Parallel Zaxira Kitobi' })
+      .closest('article')!;
+    await user.click(within(parResCard).getByRole('button', { name: /Parallel boshlash/i }));
+
+    await waitFor(() => {
+      expect(lastPatchBody).toMatchObject({
+        status: 'reading',
+        track: 'parallel',
+      });
+    });
+  });
 });

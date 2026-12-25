@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   Archive,
   CalendarPlus,
+  Layers,
   Play,
   Plus,
   RotateCcw,
@@ -17,11 +18,11 @@ import {
   matchesReserveTab,
 } from '../types/book';
 import { useLibraryStore } from '../hooks/useLibraryStore';
-import { BookCoverArt, FormatBadge } from '../components/BookCard';
+import { BookCoverArt, FormatBadge, TrackBadge } from '../components/BookCard';
 
 interface ReserveShelfProps {
   onSelectBook: (book: Book) => void;
-  onOpenAddBook: () => void;
+  onOpenAddBook: (defaultCategory?: ReserveCategory) => void;
 }
 
 const RESERVE_TABS: Array<{
@@ -44,13 +45,18 @@ const RESERVE_TABS: Array<{
     title: RESERVE_LABELS.free_time,
     description: "Ta'til, dam olish kunlari va erkin bo'sh vaqtlarda shoshilmasdan o'qish uchun zaxira javoni.",
   },
+  {
+    id: 'parallel',
+    title: RESERVE_LABELS.parallel,
+    description: "Asosiy mutolaa bilan bir vaqtda (parallel yo'nalishda) o'qiladigan va zaxiradagi parallel kitoblar.",
+  },
 ];
 
 export const ReserveShelf: React.FC<ReserveShelfProps> = ({
   onSelectBook,
   onOpenAddBook,
 }) => {
-  const { books, dailyGoal, moveToPlan, startReading } = useLibraryStore();
+  const { books, dailyGoal, moveToPlan, startReading, logPages } = useLibraryStore();
   const [activeTab, setActiveTab] = useState<ReserveCategory>('year2');
   const [targetQuarters, setTargetQuarters] = useState<Record<string, Quarter>>({});
 
@@ -64,6 +70,7 @@ export const ReserveShelf: React.FC<ReserveShelfProps> = ({
       year2: books.filter((b) => matchesReserveTab(b, 'year2')).length,
       paper_reread: books.filter((b) => matchesReserveTab(b, 'paper_reread')).length,
       free_time: books.filter((b) => matchesReserveTab(b, 'free_time')).length,
+      parallel: books.filter((b) => matchesReserveTab(b, 'parallel')).length,
     }),
     [books]
   );
@@ -92,13 +99,13 @@ export const ReserveShelf: React.FC<ReserveShelfProps> = ({
             </span>
           </h2>
           <p className="mt-1 text-sm text-muted">
-            Joriy 1 yillik rejadan tashqaridagi muhim kitoblarni uch toifada tartibli saqlang.
+            Joriy 1 yillik rejadan tashqari va parallel o&apos;qiladigan kitoblarni to&apos;rt toifada tartibli saqlang.
           </p>
         </div>
 
         <button
           type="button"
-          onClick={onOpenAddBook}
+          onClick={() => onOpenAddBook(activeTab)}
           className="inline-flex items-center gap-1.5 self-start sm:self-auto rounded-xl border border-line bg-surface px-4 py-2 text-xs font-semibold text-primary transition hover:border-accent hover:text-accent"
         >
           <Plus className="h-4 w-4" />
@@ -106,11 +113,11 @@ export const ReserveShelf: React.FC<ReserveShelfProps> = ({
         </button>
       </div>
 
-      {/* 3-Tab Segmented Control */}
+      {/* 4-Tab Segmented Control */}
       <div
         role="tablist"
         aria-label="Zaxira javoni toifalari"
-        className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-2xl border border-line bg-surface p-1.5"
+        className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2 rounded-2xl border border-line bg-surface p-1.5"
       >
         {RESERVE_TABS.map((tab) => {
           const count = tabCounts[tab.id];
@@ -145,6 +152,8 @@ export const ReserveShelf: React.FC<ReserveShelfProps> = ({
       <div className="rounded-xl border border-line bg-elevated/50 px-4 py-3 text-xs sm:text-sm text-muted flex items-center gap-2.5">
         {activeTab === 'paper_reread' ? (
           <RotateCcw className="h-4 w-4 text-accent shrink-0" />
+        ) : activeTab === 'parallel' ? (
+          <Layers className="h-4 w-4 text-secondary shrink-0" />
         ) : (
           <Archive className="h-4 w-4 text-accent shrink-0" />
         )}
@@ -175,6 +184,12 @@ export const ReserveShelf: React.FC<ReserveShelfProps> = ({
                   <div>
                     <div className="flex flex-wrap items-center gap-1.5 mb-2">
                       <FormatBadge format={book.format} compact />
+                      {book.track === 'parallel' && <TrackBadge track="parallel" />}
+                      {book.status === 'reading' && (
+                        <span className="inline-flex items-center rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-500">
+                          O&apos;qilmoqda
+                        </span>
+                      )}
                       {book.status === 'completed' && book.rereadOnPaper && (
                         <span className="inline-flex items-center gap-1 rounded-full border border-accent/35 bg-accent/15 px-2 py-0.5 text-[11px] font-semibold text-accent">
                           <RotateCcw className="h-3 w-3 shrink-0" />
@@ -185,7 +200,9 @@ export const ReserveShelf: React.FC<ReserveShelfProps> = ({
                         {book.genre}
                       </span>
                       <span className="text-[11px] font-medium text-muted tabular-nums ml-auto">
-                        {book.totalPages} bet (~{estDays} kun)
+                        {book.status === 'reading'
+                          ? `${book.currentPage} / ${book.totalPages} bet (${Math.min(100, Math.round((book.currentPage / Math.max(1, book.totalPages)) * 100))}%)`
+                          : `${book.totalPages} bet (~${estDays} kun)`}
                       </span>
                     </div>
 
@@ -209,50 +226,75 @@ export const ReserveShelf: React.FC<ReserveShelfProps> = ({
 
                   {/* Actions */}
                   <div className="mt-4 pt-3 border-t border-line flex flex-wrap items-center gap-2">
-                    <select
-                      aria-label={`${book.title} uchun maqsad chorak`}
-                      value={chosenQuarter}
-                      onChange={(e) =>
-                        setTargetQuarters((prev) => ({
-                          ...prev,
-                          [book.id]: e.target.value as Quarter,
-                        }))
-                      }
-                      className="rounded-xl border border-line bg-elevated px-2.5 py-2 text-xs font-medium text-primary focus:border-accent focus:outline-none"
-                    >
-                      {QUARTER_ORDER.map((q) => (
-                        <option key={q} value={q}>
-                          {QUARTER_LABELS[q]}
-                        </option>
-                      ))}
-                    </select>
+                    {book.status === 'reading' ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void logPages(book.id, 10)}
+                          className="inline-flex items-center gap-1 rounded-xl border border-line bg-elevated px-3 py-2 text-xs font-semibold text-primary transition hover:border-accent hover:text-accent tabular-nums"
+                        >
+                          + 10 bet
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void logPages(book.id, 20)}
+                          className="inline-flex items-center gap-1 rounded-xl bg-accent px-3.5 py-2 text-xs font-semibold text-stone-950 shadow-sm transition hover:bg-accentHover tabular-nums"
+                        >
+                          + 20 bet
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <select
+                          aria-label={`${book.title} uchun maqsad chorak`}
+                          value={chosenQuarter}
+                          onChange={(e) =>
+                            setTargetQuarters((prev) => ({
+                              ...prev,
+                              [book.id]: e.target.value as Quarter,
+                            }))
+                          }
+                          className="rounded-xl border border-line bg-elevated px-2.5 py-2 text-xs font-medium text-primary focus:border-accent focus:outline-none"
+                        >
+                          {QUARTER_ORDER.map((q) => (
+                            <option key={q} value={q}>
+                              {QUARTER_LABELS[q]}
+                            </option>
+                          ))}
+                        </select>
 
-                    <button
-                      type="button"
-                      onClick={() => moveToPlan(book.id, chosenQuarter)}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-xs font-semibold text-stone-950 shadow-sm transition hover:bg-accentHover"
-                    >
-                      <CalendarPlus className="h-3.5 w-3.5" />
-                      Rejaga ko&apos;chirish
-                    </button>
+                        <button
+                          type="button"
+                          onClick={() => moveToPlan(book.id, chosenQuarter)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-xs font-semibold text-stone-950 shadow-sm transition hover:bg-accentHover"
+                        >
+                          <CalendarPlus className="h-3.5 w-3.5" />
+                          Rejaga ko&apos;chirish
+                        </button>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        activeTab === 'paper_reread' || book.status === 'completed'
-                          ? startReading(book.id, undefined, {
-                              format: 'paper',
-                              rereadOnPaper: true,
-                            })
-                          : startReading(book.id)
-                      }
-                      className="inline-flex items-center gap-1 rounded-xl border border-line bg-elevated px-3 py-2 text-xs font-medium text-primary transition hover:border-accent hover:text-accent"
-                    >
-                      <Play className="h-3 w-3 fill-current" />
-                      {activeTab === 'paper_reread' || book.status === 'completed'
-                        ? "Qog'ozda boshlash"
-                        : "Hozir o'qish"}
-                    </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            activeTab === 'paper_reread' || book.status === 'completed'
+                              ? startReading(book.id, undefined, {
+                                  format: 'paper',
+                                  rereadOnPaper: true,
+                                })
+                              : activeTab === 'parallel'
+                                ? startReading(book.id, 'parallel')
+                                : startReading(book.id)
+                          }
+                          className="inline-flex items-center gap-1 rounded-xl border border-line bg-elevated px-3 py-2 text-xs font-medium text-primary transition hover:border-accent hover:text-accent"
+                        >
+                          <Play className="h-3 w-3 fill-current" />
+                          {activeTab === 'paper_reread' || book.status === 'completed'
+                            ? "Qog'ozda boshlash"
+                            : activeTab === 'parallel'
+                              ? 'Parallel boshlash'
+                              : "Hozir o'qish"}
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               </article>
@@ -272,7 +314,7 @@ export const ReserveShelf: React.FC<ReserveShelfProps> = ({
           </p>
           <button
             type="button"
-            onClick={onOpenAddBook}
+            onClick={() => onOpenAddBook(activeTab)}
             className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-stone-950 hover:bg-accentHover"
           >
             <Plus className="h-4 w-4" />

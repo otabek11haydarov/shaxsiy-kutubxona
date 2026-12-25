@@ -453,6 +453,15 @@ async def test_bootstrap_single_request_and_gzip(configure_stage3_test_env):
         assert boot_data["summary"]["today_pages"] == 20
         assert boot_data["summary"]["yearly_plan_read_pages"] == 40
 
+        # Verify reserve_category='parallel' is accepted by PostgreSQL enum
+        par_update = await client.patch(
+            f"/api/v1/shelves/{ub_id}",
+            json={"status": "reserve", "reserve_category": "parallel", "track": "parallel"},
+        )
+        assert par_update.status_code == 200
+        assert par_update.json()["reserve_category"] == "parallel"
+        assert par_update.json()["track"] == "parallel"
+
 
 async def test_root_health_and_per_user_request_logs_and_csv_export(
     configure_stage3_test_env, monkeypatch: pytest.MonkeyPatch

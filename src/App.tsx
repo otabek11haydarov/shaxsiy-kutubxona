@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { BookOpen, Library, Loader2, Sparkles } from 'lucide-react';
-import { ActiveView, Book, BookStatus } from './types/book';
+import { ActiveView, Book, BookStatus, ReserveCategory } from './types/book';
 import { LibraryProvider, useLibraryStore } from './hooks/useLibraryStore';
 import { Layout } from './components/Layout';
 import { AnalyticsDashboard } from './components/AnalyticsDashboard';
@@ -43,6 +43,7 @@ const AppShell: React.FC = () => {
   // Add / Edit modal state
   const [bookModalOpen, setBookModalOpen] = useState(false);
   const [editingBook, setEditingBook] = useState<Book | null>(null);
+  const [defaultReserveCategory, setDefaultReserveCategory] = useState<ReserveCategory>('year2');
 
   // Log pages / Complete modal state
   const [logModalBookId, setLogModalBookId] = useState<string | null>(null);
@@ -86,8 +87,9 @@ const AppShell: React.FC = () => {
       ? activeView
       : 'want_to_read';
 
-  const handleOpenAddBook = () => {
+  const handleOpenAddBook = (reserveCat?: ReserveCategory) => {
     setEditingBook(null);
+    setDefaultReserveCategory(reserveCat ?? 'year2');
     setBookModalOpen(true);
   };
 
@@ -235,6 +237,7 @@ const AppShell: React.FC = () => {
         isOpen={bookModalOpen}
         editingBook={editingBook}
         defaultStatus={defaultModalStatus}
+        defaultReserveCategory={defaultReserveCategory}
         onClose={() => {
           setBookModalOpen(false);
           setEditingBook(null);

@@ -40,6 +40,7 @@ interface BookModalProps {
   isOpen: boolean;
   editingBook: Book | null;
   defaultStatus?: BookStatus;
+  defaultReserveCategory?: ReserveCategory;
   onClose: () => void;
   onSaveNew: (input: NewBookInput) => Promise<Book | null> | void;
   onSaveEdit: (bookId: string, updates: Partial<Book>) => Promise<void> | void;
@@ -51,6 +52,7 @@ export const BookModal: React.FC<BookModalProps> = ({
   isOpen,
   editingBook,
   defaultStatus = 'want_to_read',
+  defaultReserveCategory = 'year2',
   onClose,
   onSaveNew,
   onSaveEdit,
@@ -127,9 +129,9 @@ export const BookModal: React.FC<BookModalProps> = ({
       setCustomGenre('');
       setStatus(defaultStatus);
       setFormat('paper');
-      setTrack('main');
+      setTrack(defaultReserveCategory === 'parallel' ? 'parallel' : 'main');
       setQuarter('Q1');
-      setReserveCategory('year2');
+      setReserveCategory(defaultReserveCategory);
       setTotalPages('280');
       setCurrentPage('0');
       setRating(5);
@@ -137,7 +139,7 @@ export const BookModal: React.FC<BookModalProps> = ({
       setCoverUrl('');
       setNotes('');
     }
-  }, [isOpen, editingBook, defaultStatus]);
+  }, [isOpen, editingBook, defaultStatus, defaultReserveCategory]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -350,7 +352,12 @@ export const BookModal: React.FC<BookModalProps> = ({
       genre: resolvedGenre,
       status,
       format,
-      track: status === 'reading' || status === 'want_to_read' ? track : editingBook?.track ?? null,
+      track:
+        status === 'reading' || status === 'want_to_read'
+          ? track
+          : status === 'reserve' && reserveCategory === 'parallel'
+            ? 'parallel'
+            : editingBook?.track ?? null,
       quarter:
         status === 'want_to_read' || status === 'reading'
           ? quarter

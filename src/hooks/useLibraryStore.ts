@@ -249,7 +249,7 @@ function mapBookToBulkImportItem(book: Partial<Book>, fallbackIndex: number): Bu
       ? 'Q1'
       : null;
 
-  const validReserve: ReserveCategory[] = ['year2', 'paper_reread', 'free_time'];
+  const validReserve: ReserveCategory[] = ['year2', 'paper_reread', 'free_time', 'parallel'];
   const reserveCategory: ReserveCategory | null = validReserve.includes(
     book.reserveCategory as ReserveCategory
   )
