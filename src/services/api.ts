@@ -871,8 +871,14 @@ export async function updateAdminBook(
   payload: {
     verification_status?: 'verified' | 'pending' | 'rejected';
     title?: string;
+    author_names?: string[];
+    genre_names?: string[];
     difficulty?: 'easy' | 'medium' | 'heavy';
-    default_pages?: number;
+    default_pages?: number | null;
+    published_year?: number | null;
+    language?: string;
+    isbn_13?: string | null;
+    description?: string | null;
     cover_url?: string | null;
   }
 ): Promise<AdminBookItem> {
@@ -885,6 +891,33 @@ export async function updateAdminBook(
     throw new ApiError(res.status, await extractErrorDetail(res, "Kitobni yangilab bo'lmadi."));
   }
   return (await res.json()) as AdminBookItem;
+}
+
+export async function uploadAdminBookCover(
+  bookId: string,
+  file: File
+): Promise<AdminBookItem> {
+  const formData = new FormData();
+  formData.append('file', file);
+  const res = await apiFetch(`/admin/books/${bookId}/cover`, {
+    method: 'POST',
+    body: formData,
+  });
+  if (!res.ok) {
+    throw new ApiError(res.status, await extractErrorDetail(res, "Muqova rasmini yuklab bo'lmadi."));
+  }
+  return (await res.json()) as AdminBookItem;
+}
+
+export async function fetchCatalogGenres(): Promise<Array<{ slug: string; name_uz: string }>> {
+  try {
+    const res = await apiFetch('/genres', { method: 'GET', skipUnauthorizedEvent: true });
+    if (!res.ok) return [];
+    const data = (await res.json()) as Array<{ slug: string; name_uz: string }>;
+    return Array.isArray(data) ? data : [];
+  } catch {
+    return [];
+  }
 }
 
 export async function deleteAdminBook(bookId: string): Promise<void> {

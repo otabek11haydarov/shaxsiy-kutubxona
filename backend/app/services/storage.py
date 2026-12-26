@@ -135,7 +135,9 @@ async def upload_cover_bytes(
     ext, detected_mime = validate_image_magic_bytes(data)
     mime = detected_mime if not content_type else detected_mime
     object_path = f"{book_id}.{ext}"
-    return await asyncio.to_thread(_upload_cover_sync, object_path, data, mime)
+    raw_url = await asyncio.to_thread(_upload_cover_sync, object_path, data, mime)
+    base_url = raw_url.split("?")[0]
+    return f"{base_url}?v={int(time.time())}"
 
 
 async def mirror_external_cover(

@@ -27,8 +27,14 @@ class AdminOverviewResponse(BaseModel):
 class AdminBookUpdateRequest(BaseModel):
     verification_status: VerificationStatus | None = None
     title: str | None = Field(default=None, min_length=1, max_length=255)
+    author_names: list[str] | None = None
+    genre_names: list[str] | None = None
     difficulty: BookDifficulty | None = None
     default_pages: int | None = Field(default=None, gt=0, le=20000)
+    published_year: int | None = Field(default=None, ge=500, le=2100)
+    language: str | None = Field(default=None, min_length=1, max_length=10)
+    isbn_13: str | None = Field(default=None, max_length=13)
+    description: str | None = None
     cover_url: str | None = None
 
 

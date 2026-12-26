@@ -213,11 +213,40 @@ async def test_admin_auto_promotion_user_management_and_self_protection(
 
         mod_resp = await admin_client.patch(
             f"/api/v1/admin/books/{book_id}",
-            json={"verification_status": "verified", "difficulty": "heavy"},
+            json={
+                "verification_status": "verified",
+                "difficulty": "heavy",
+                "author_names": ["Yangi Muallif", "Hammuallif"],
+                "genre_names": ["Falsafa", "Tarix"],
+                "default_pages": 340,
+                "published_year": 2023,
+                "language": "uz",
+                "description": "To'liq yangilangan tavsif",
+            },
         )
         assert mod_resp.status_code == 200
-        assert mod_resp.json()["verification_status"] == "verified"
-        assert mod_resp.json()["difficulty"] == "heavy"
+        mod_data = mod_resp.json()
+        assert mod_data["verification_status"] == "verified"
+        assert mod_data["difficulty"] == "heavy"
+        assert mod_data["default_pages"] == 340
+        assert mod_data["published_year"] == 2023
+        assert mod_data["description"] == "To'liq yangilangan tavsif"
+        assert [a["name"] for a in mod_data["authors"]] == ["Yangi Muallif", "Hammuallif"]
+        assert mod_data["genres"][0]["name_uz"] == "Falsafa"
+        assert mod_data["genres"][0]["is_primary"] is True
+        assert {g["name_uz"] for g in mod_data["genres"]} == {"Falsafa", "Tarix"}
+
+        # Admin uploads a new cover image
+        with patch(
+            "app.api.v1.admin.upload_cover_bytes",
+            return_value="https://example.supabase.co/storage/v1/object/public/book-covers/test.png?v=123",
+        ):
+            cover_resp = await admin_client.post(
+                f"/api/v1/admin/books/{book_id}/cover",
+                files={"file": ("cover.png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 600, "image/png")},
+            )
+            assert cover_resp.status_code == 200
+            assert cover_resp.json()["cover_url"].endswith("test.png?v=123")
 
         del_resp = await admin_client.delete(f"/api/v1/admin/books/{book_id}")
         assert del_resp.status_code == 204
@@ -226,6 +255,7 @@ async def test_admin_auto_promotion_user_management_and_self_protection(
         assert audits_resp.status_code == 200
         actions = [a["action"] for a in audits_resp.json() if a["target_id"] == book_id]
         assert "update_book" in actions
+        assert "upload_book_cover" in actions
         assert "soft_delete_book" in actions
 
 

@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
   BookCheck,
+  BookOpen,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -12,6 +13,7 @@ import {
   Edit3,
   FileWarning,
   Globe,
+  ImagePlus,
   Laptop,
   ListFilter,
   Loader2,
@@ -28,6 +30,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { GENRE_OPTIONS } from '../types/book';
 import {
   AdminAuditLogItem,
   AdminBookItem,
@@ -47,10 +50,12 @@ import {
   fetchAdminRequests,
   fetchAdminSessions,
   fetchAdminUsers,
+  fetchCatalogGenres,
   resolveAdminError,
   revokeAdminSession,
   updateAdminBook,
   updateAdminUser,
+  uploadAdminBookCover,
 } from '../services/api';
 import { useLibraryStore } from '../hooks/useLibraryStore';
 
@@ -105,7 +110,7 @@ function formatDateTime(iso: string | null | undefined): string {
 }
 
 export const AdminPage: React.FC = () => {
-  const { user, pushToast } = useLibraryStore();
+  const { user, pushToast, refreshLibrary } = useLibraryStore();
 
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [loading, setLoading] = useState(false);
@@ -113,7 +118,7 @@ export const AdminPage: React.FC = () => {
   // Tab 1: Overview
   const [overview, setOverview] = useState<AdminOverview | null>(null);
 
-  // Tab 2: Catalog Moderation
+  // Tab 2: Catalog Moderation + Full Book Details Editor Modal
   const [bookStatusFilter, setBookStatusFilter] = useState<'' | 'pending' | 'verified' | 'rejected'>('');
   const [bookQuery, setBookQuery] = useState('');
   const [bookPage, setBookPage] = useState(1);
@@ -121,12 +126,123 @@ export const AdminPage: React.FC = () => {
     items: [],
     total: 0,
   });
-  const [editingBookId, setEditingBookId] = useState<string | null>(null);
+  const [catalogGenreNames, setCatalogGenreNames] = useState<string[]>([]);
+  const [editingBook, setEditingBook] = useState<AdminBookItem | null>(null);
   const [editDraft, setEditDraft] = useState<{
     title: string;
+    authorsInput: string;
+    primaryGenre: string;
+    customGenre: string;
+    extraGenresInput: string;
     difficulty: 'easy' | 'medium' | 'heavy';
+    verification_status: 'verified' | 'pending' | 'rejected';
     default_pages: string;
-  }>({ title: '', difficulty: 'medium', default_pages: '200' });
+    published_year: string;
+    language: string;
+    isbn_13: string;
+    description: string;
+    cover_url: string;
+  }>({
+    title: '',
+    authorsInput: '',
+    primaryGenre: GENRE_OPTIONS[0],
+    customGenre: '',
+    extraGenresInput: '',
+    difficulty: 'medium',
+    verification_status: 'verified',
+    default_pages: '200',
+    published_year: '',
+    language: 'uz',
+    isbn_13: '',
+    description: '',
+    cover_url: '',
+  });
+  const [editCoverFile, setEditCoverFile] = useState<File | null>(null);
+  const [editCoverPreview, setEditCoverPreview] = useState<string | null>(null);
+  const [savingBook, setSavingBook] = useState(false);
+  const editCoverInputRef = useRef<HTMLInputElement | null>(null);
+
+  const genreDropdownOptions = useMemo(() => {
+    const set = new Set<string>(GENRE_OPTIONS.filter((g) => g !== 'Boshqa'));
+    for (const g of catalogGenreNames) {
+      if (g && g !== 'Boshqa') set.add(g);
+    }
+    return [...Array.from(set), 'Boshqa'];
+  }, [catalogGenreNames]);
+
+  useEffect(() => {
+    let active = true;
+    void fetchCatalogGenres().then((rows) => {
+      if (active && rows.length > 0) {
+        setCatalogGenreNames(rows.map((r) => r.name_uz));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!editingBook) return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !savingBook) {
+        setEditingBook(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editingBook, savingBook]);
+
+  const openBookEditor = (book: AdminBookItem) => {
+    const primary = book.genres.find((g) => g.is_primary) ?? book.genres[0];
+    const extras = book.genres
+      .filter((g) => g !== primary)
+      .map((g) => g.name_uz)
+      .join(', ');
+    const primaryName = primary?.name_uz ?? '';
+    const inOptions = Boolean(primaryName && genreDropdownOptions.includes(primaryName));
+
+    setEditingBook(book);
+    setEditDraft({
+      title: book.title,
+      authorsInput: book.authors.map((a) => a.name).join(', '),
+      primaryGenre: inOptions ? primaryName : primaryName ? 'Boshqa' : genreDropdownOptions[0],
+      customGenre: inOptions ? '' : primaryName,
+      extraGenresInput: extras,
+      difficulty: book.difficulty,
+      verification_status: book.verification_status,
+      default_pages: book.default_pages ? String(book.default_pages) : '',
+      published_year: book.published_year ? String(book.published_year) : '',
+      language: book.language || 'uz',
+      isbn_13: book.isbn_13 ?? '',
+      description: book.description ?? '',
+      cover_url: book.cover_url ?? '',
+    });
+    setEditCoverFile(null);
+    setEditCoverPreview(null);
+  };
+
+  const handleEditCoverFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      pushToast('Faqat JPEG, PNG yoki WebP formatidagi rasmlarni yuklash mumkin.', 'error');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      pushToast('Muqova rasmi 5 MB dan katta bo‘lmasligi kerak.', 'error');
+      return;
+    }
+    setEditCoverFile(file);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setEditCoverPreview(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
 
   // Tab 3: Users
   const [userQuery, setUserQuery] = useState('');
@@ -269,22 +385,83 @@ export const AdminPage: React.FC = () => {
     }
   };
 
-  const handleSaveBookEdit = async (bookId: string) => {
-    const pages = Math.max(1, Math.round(Number(editDraft.default_pages) || 200));
+  const handleSaveBookEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingBook) return;
+
+    const cleanedTitle = editDraft.title.trim();
+    if (!cleanedTitle) {
+      pushToast("Kitob nomi bo'sh bo'lishi mumkin emas.", 'error');
+      return;
+    }
+
+    const authorNames = editDraft.authorsInput
+      .split(',')
+      .map((a) => a.trim())
+      .filter(Boolean);
+
+    const resolvedPrimaryGenre =
+      editDraft.primaryGenre === 'Boshqa'
+        ? editDraft.customGenre.trim() || 'Boshqa'
+        : editDraft.primaryGenre.trim();
+    const extraGenres = editDraft.extraGenresInput
+      .split(',')
+      .map((g) => g.trim())
+      .filter((g) => g && g.toLowerCase() !== resolvedPrimaryGenre.toLowerCase());
+    const genreNames = resolvedPrimaryGenre
+      ? [resolvedPrimaryGenre, ...extraGenres]
+      : extraGenres;
+
+    const parsedPages = editDraft.default_pages.trim()
+      ? Math.max(1, Math.round(Number(editDraft.default_pages)))
+      : null;
+    if (parsedPages !== null && Number.isNaN(parsedPages)) {
+      pushToast("Betlar soni noto'g'ri kiritilgan.", 'error');
+      return;
+    }
+
+    const parsedYear = editDraft.published_year.trim()
+      ? Math.round(Number(editDraft.published_year))
+      : null;
+    if (parsedYear !== null && (Number.isNaN(parsedYear) || parsedYear < 500 || parsedYear > 2100)) {
+      pushToast("Nashr yili 500 dan 2100 gacha bo'lishi kerak.", 'error');
+      return;
+    }
+
+    setSavingBook(true);
     try {
-      const updated = await updateAdminBook(bookId, {
-        title: editDraft.title.trim(),
+      let updated = await updateAdminBook(editingBook.id, {
+        title: cleanedTitle,
+        author_names: authorNames,
+        genre_names: genreNames,
         difficulty: editDraft.difficulty,
-        default_pages: pages,
+        verification_status: editDraft.verification_status,
+        default_pages: parsedPages,
+        published_year: parsedYear,
+        language: editDraft.language.trim() || 'uz',
+        isbn_13: editDraft.isbn_13.trim() || null,
+        description: editDraft.description.trim() || null,
+        ...(!editCoverFile ? { cover_url: editDraft.cover_url.trim() || null } : {}),
       });
+
+      if (editCoverFile) {
+        updated = await uploadAdminBookCover(editingBook.id, editCoverFile);
+      }
+
       setBooksData((prev) => ({
         ...prev,
-        items: prev.items.map((b) => (b.id === bookId ? updated : b)),
+        items: prev.items.map((b) => (b.id === updated.id ? updated : b)),
       }));
-      setEditingBookId(null);
-      pushToast("Katalog kitobi tahrirlandi.", 'success');
+      setEditingBook(null);
+      setEditCoverFile(null);
+      setEditCoverPreview(null);
+      void loadOverview();
+      void refreshLibrary();
+      pushToast("Kitobning barcha ma'lumotlari saqlandi.", 'success');
     } catch (err) {
       pushToast(err instanceof ApiError ? err.detail : "Kitobni saqlab bo'lmadi.", 'error');
+    } finally {
+      setSavingBook(false);
     }
   };
 
@@ -650,157 +827,113 @@ export const AdminPage: React.FC = () => {
                 <thead className="border-b border-line bg-elevated/60 text-[11px] uppercase tracking-wider text-muted">
                   <tr>
                     <th className="px-4 py-3">Kitob & Muallif</th>
-                    <th className="px-4 py-3">Qiyinlik / Bet</th>
+                    <th className="px-4 py-3">Janr & Tafsilot</th>
                     <th className="px-4 py-3">Holat</th>
                     <th className="px-4 py-3 text-right">Amallar</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
-                  {booksData.items.map((book) => {
-                    const isEditing = editingBookId === book.id;
-                    return (
-                      <tr key={book.id} className="hover:bg-elevated/30">
-                        <td className="px-4 py-3">
-                          {isEditing ? (
-                            <input
-                              type="text"
-                              value={editDraft.title}
-                              onChange={(e) =>
-                                setEditDraft((prev) => ({ ...prev, title: e.target.value }))
-                              }
-                              className="w-full rounded-lg border border-accent bg-elevated px-2.5 py-1.5 text-sm text-primary"
+                  {booksData.items.map((book) => (
+                    <tr key={book.id} className="hover:bg-elevated/30">
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-3">
+                          {book.cover_url ? (
+                            <img
+                              src={book.cover_url}
+                              alt={book.title}
+                              className="h-12 w-8 shrink-0 rounded-md border border-line object-cover bg-elevated"
                             />
                           ) : (
-                            <div>
-                              <p className="font-serif font-bold text-primary">{book.title}</p>
-                              <p className="text-xs text-muted">
-                                {book.authors.map((a) => a.name).join(', ') || "Noma'lum muallif"} ·{' '}
-                                {book.readers_count} o&apos;quvchi
-                              </p>
+                            <div className="flex h-12 w-8 shrink-0 items-center justify-center rounded-md border border-dashed border-line bg-elevated text-muted">
+                              <BookOpen className="h-3.5 w-3.5" />
                             </div>
                           )}
-                        </td>
-                        <td className="px-4 py-3 tabular-nums">
-                          {isEditing ? (
-                            <div className="flex items-center gap-2">
-                              <select
-                                value={editDraft.difficulty}
-                                onChange={(e) =>
-                                  setEditDraft((prev) => ({
-                                    ...prev,
-                                    difficulty: e.target.value as 'easy' | 'medium' | 'heavy',
-                                  }))
-                                }
-                                className="rounded-lg border border-line bg-elevated px-2 py-1 text-xs text-primary"
-                              >
-                                <option value="easy">Oson</option>
-                                <option value="medium">O&apos;rtacha</option>
-                                <option value="heavy">Murakkab</option>
-                              </select>
-                              <input
-                                type="number"
-                                min={1}
-                                value={editDraft.default_pages}
-                                onChange={(e) =>
-                                  setEditDraft((prev) => ({
-                                    ...prev,
-                                    default_pages: e.target.value,
-                                  }))
-                                }
-                                className="w-20 rounded-lg border border-line bg-elevated px-2 py-1 text-xs text-primary"
-                              />
-                            </div>
-                          ) : (
-                            <span className="text-xs text-muted">
-                              {DIFFICULTY_LABELS[book.difficulty]} · {book.default_pages ?? '—'} bet
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3">
-                          <span
-                            className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                              book.verification_status === 'verified'
-                                ? 'bg-emerald-500/15 text-emerald-500'
-                                : book.verification_status === 'pending'
-                                  ? 'bg-amber-500/15 text-amber-500'
-                                  : 'bg-red-500/15 text-red-400'
-                            }`}
-                          >
-                            {VERIFICATION_LABELS[book.verification_status]}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex flex-wrap items-center justify-end gap-1.5">
-                            {isEditing ? (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleSaveBookEdit(book.id)}
-                                  className="inline-flex items-center gap-1 rounded-lg bg-accent px-2.5 py-1.5 text-xs font-semibold text-stone-950"
-                                >
-                                  <Check className="h-3.5 w-3.5" />
-                                  Saqlash
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingBookId(null)}
-                                  className="rounded-lg border border-line bg-elevated p-1.5 text-muted hover:text-primary"
-                                >
-                                  <X className="h-3.5 w-3.5" />
-                                </button>
-                              </>
-                            ) : (
-                              <>
-                                {book.verification_status !== 'verified' && (
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleQuickVerify(book.id, 'verified')}
-                                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 border border-emerald-500/35 px-2.5 py-1 text-xs font-semibold text-emerald-500 hover:bg-emerald-500/25"
-                                  >
-                                    <CheckCircle2 className="h-3.5 w-3.5" />
-                                    Tasdiqlash
-                                  </button>
-                                )}
-                                {book.verification_status !== 'rejected' && (
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleQuickVerify(book.id, 'rejected')}
-                                    className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 border border-amber-500/35 px-2.5 py-1 text-xs font-semibold text-amber-500 hover:bg-amber-500/25"
-                                  >
-                                    <XCircle className="h-3.5 w-3.5" />
-                                    Rad etish
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setEditingBookId(book.id);
-                                    setEditDraft({
-                                      title: book.title,
-                                      difficulty: book.difficulty,
-                                      default_pages: String(book.default_pages ?? 200),
-                                    });
-                                  }}
-                                  aria-label="Tahrirlash"
-                                  className="rounded-lg border border-line bg-elevated p-1.5 text-muted hover:border-accent hover:text-accent"
-                                >
-                                  <Edit3 className="h-3.5 w-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleSoftDeleteBook(book)}
-                                  aria-label="O'chirish"
-                                  className="rounded-lg border border-line bg-elevated p-1.5 text-muted hover:border-red-500/40 hover:text-red-400"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </>
-                            )}
+                          <div className="min-w-0">
+                            <p className="font-serif font-bold text-primary">{book.title}</p>
+                            <p className="text-xs text-muted">
+                              {book.authors.map((a) => a.name).join(', ') || "Noma'lum muallif"} ·{' '}
+                              {book.readers_count} o&apos;quvchi
+                            </p>
                           </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3 tabular-nums">
+                        <div className="flex flex-wrap items-center gap-1 mb-1">
+                          {book.genres.length > 0 ? (
+                            book.genres.map((g) => (
+                              <span
+                                key={g.slug}
+                                className="rounded-full border border-line bg-elevated px-2 py-0.5 text-[11px] font-medium text-primary"
+                              >
+                                {g.name_uz}
+                              </span>
+                            ))
+                          ) : (
+                            <span className="text-[11px] text-muted">Janrsiz</span>
+                          )}
+                        </div>
+                        <span className="text-xs text-muted">
+                          {DIFFICULTY_LABELS[book.difficulty]} · {book.default_pages ?? '—'} bet
+                          {book.published_year ? ` · ${book.published_year}` : ''}
+                          {book.language ? ` · ${book.language.toUpperCase()}` : ''}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span
+                          className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                            book.verification_status === 'verified'
+                              ? 'bg-emerald-500/15 text-emerald-500'
+                              : book.verification_status === 'pending'
+                                ? 'bg-amber-500/15 text-amber-500'
+                                : 'bg-red-500/15 text-red-400'
+                          }`}
+                        >
+                          {VERIFICATION_LABELS[book.verification_status]}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          {book.verification_status !== 'verified' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleQuickVerify(book.id, 'verified')}
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 border border-emerald-500/35 px-2.5 py-1 text-xs font-semibold text-emerald-500 hover:bg-emerald-500/25"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Tasdiqlash
+                            </button>
+                          )}
+                          {book.verification_status !== 'rejected' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleQuickVerify(book.id, 'rejected')}
+                              className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 border border-amber-500/35 px-2.5 py-1 text-xs font-semibold text-amber-500 hover:bg-amber-500/25"
+                            >
+                              <XCircle className="h-3.5 w-3.5" />
+                              Rad etish
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => openBookEditor(book)}
+                            aria-label="Tahrirlash"
+                            className="inline-flex items-center gap-1 rounded-lg border border-line bg-elevated px-2.5 py-1.5 text-xs font-medium text-primary hover:border-accent hover:text-accent"
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                            Tahrirlash
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleSoftDeleteBook(book)}
+                            aria-label="O'chirish"
+                            className="rounded-lg border border-line bg-elevated p-1.5 text-muted hover:border-red-500/40 hover:text-red-400"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
                   {booksData.items.length === 0 && (
                     <tr>
                       <td colSpan={4} className="px-4 py-10 text-center text-muted">
@@ -1450,6 +1583,403 @@ export const AdminPage: React.FC = () => {
             ) : (
               <p className="text-xs text-muted">Hali admin amallari qayd etilmagan.</p>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Full Catalog Book Details Editor Modal */}
+      {editingBook && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="admin-book-edit-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+          onClick={() => {
+            if (!savingBook) setEditingBook(null);
+          }}
+        >
+          <div
+            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-line bg-surface shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-surface/95 backdrop-blur px-6 py-4">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-widest text-accent">
+                  Global katalog tahriri
+                </p>
+                <h3
+                  id="admin-book-edit-title"
+                  className="font-serif text-xl font-bold text-primary"
+                >
+                  Kitob detallarini tahrirlash
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={savingBook}
+                onClick={() => setEditingBook(null)}
+                aria-label="Oynani yopish"
+                className="rounded-lg p-2 text-muted transition hover:bg-elevated hover:text-primary disabled:opacity-40"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={(e) => void handleSaveBookEdit(e)} className="p-6 space-y-5">
+              {/* Cover Upload + URL */}
+              <div className="rounded-xl border border-line bg-elevated/50 p-4 flex flex-col sm:flex-row gap-4 items-start">
+                <div className="shrink-0">
+                  {editCoverPreview || editDraft.cover_url.trim() ? (
+                    <img
+                      src={editCoverPreview || editDraft.cover_url.trim()}
+                      alt={editDraft.title || 'Muqova'}
+                      className="h-32 w-22 aspect-[2/3] rounded-lg border border-line object-cover shadow-md bg-surface"
+                    />
+                  ) : (
+                    <div className="flex h-32 w-22 aspect-[2/3] flex-col items-center justify-center rounded-lg border border-dashed border-line bg-surface text-muted text-[11px] gap-1">
+                      <BookOpen className="h-5 w-5" />
+                      <span>Muqovasiz</span>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex-1 min-w-0 w-full space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label
+                      htmlFor="admin-edit-cover-url"
+                      className="text-xs font-semibold uppercase tracking-wide text-muted"
+                    >
+                      Muqova rasmi (Fayl yoki URL)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        ref={editCoverInputRef}
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        onChange={handleEditCoverFileChange}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => editCoverInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs font-semibold text-primary transition hover:border-accent hover:text-accent"
+                      >
+                        <ImagePlus className="h-3.5 w-3.5" />
+                        Kompyuterdan yuklash
+                      </button>
+                      {(editCoverPreview || editDraft.cover_url.trim()) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditCoverFile(null);
+                            setEditCoverPreview(null);
+                            setEditDraft((prev) => ({ ...prev, cover_url: '' }));
+                          }}
+                          className="rounded-lg border border-red-500/35 bg-red-500/10 px-2.5 py-1.5 text-xs font-semibold text-red-400 hover:bg-red-500/20"
+                        >
+                          Olib tashlash
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <input
+                    id="admin-edit-cover-url"
+                    type="url"
+                    value={editDraft.cover_url}
+                    onChange={(e) => {
+                      setEditCoverFile(null);
+                      setEditCoverPreview(null);
+                      setEditDraft((prev) => ({ ...prev, cover_url: e.target.value }));
+                    }}
+                    placeholder="https://... (tashqi havola Supabase Storage'ga nusxalanadi)"
+                    className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs sm:text-sm text-primary focus:border-accent focus:outline-none"
+                  />
+                  {editCoverFile && (
+                    <p className="text-[11px] text-emerald-500">
+                      Yuklashga tayyor: {editCoverFile.name} ({Math.round(editCoverFile.size / 1024)} KB)
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="admin-edit-title"
+                    className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
+                  >
+                    Kitob nomi *
+                  </label>
+                  <input
+                    id="admin-edit-title"
+                    type="text"
+                    required
+                    value={editDraft.title}
+                    onChange={(e) =>
+                      setEditDraft((prev) => ({ ...prev, title: e.target.value }))
+                    }
+                    className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-accent focus:outline-none"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="admin-edit-authors"
+                    className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
+                  >
+                    Muallif(lar) (vergul bilan ajrating)
+                  </label>
+                  <input
+                    id="admin-edit-authors"
+                    type="text"
+                    value={editDraft.authorsInput}
+                    onChange={(e) =>
+                      setEditDraft((prev) => ({ ...prev, authorsInput: e.target.value }))
+                    }
+                    placeholder="Masalan: Abdulla Qodiriy"
+                    className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-accent focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="admin-edit-genre"
+                    className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
+                  >
+                    Asosiy janr
+                  </label>
+                  <select
+                    id="admin-edit-genre"
+                    value={editDraft.primaryGenre}
+                    onChange={(e) =>
+                      setEditDraft((prev) => ({ ...prev, primaryGenre: e.target.value }))
+                    }
+                    className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-accent focus:outline-none"
+                  >
+                    {genreDropdownOptions.map((g) => (
+                      <option key={g} value={g}>
+                        {g}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="admin-edit-extra-genres"
+                    className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
+                  >
+                    Qo&apos;shimcha janrlar (ixtiyoriy)
+                  </label>
+                  <input
+                    id="admin-edit-extra-genres"
+                    type="text"
+                    value={editDraft.extraGenresInput}
+                    onChange={(e) =>
+                      setEditDraft((prev) => ({ ...prev, extraGenresInput: e.target.value }))
+                    }
+                    placeholder="Vergul bilan: Tarix, Falsafa"
+                    className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-accent focus:outline-none"
+                  />
+                </div>
+
+                {editDraft.primaryGenre === 'Boshqa' && (
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="admin-edit-custom-genre"
+                      className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
+                    >
+                      Yangi / maxsus janr nomi
+                    </label>
+                    <input
+                      id="admin-edit-custom-genre"
+                      type="text"
+                      value={editDraft.customGenre}
+                      onChange={(e) =>
+                        setEditDraft((prev) => ({ ...prev, customGenre: e.target.value }))
+                      }
+                      placeholder="Masalan: Biografiya"
+                      className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-accent focus:outline-none"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label
+                    htmlFor="admin-edit-status"
+                    className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
+                  >
+                    Moderatsiya holati
+                  </label>
+                  <select
+                    id="admin-edit-status"
+                    value={editDraft.verification_status}
+                    onChange={(e) =>
+                      setEditDraft((prev) => ({
+                        ...prev,
+                        verification_status: e.target.value as 'verified' | 'pending' | 'rejected',
+                      }))
+                    }
+                    className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-accent focus:outline-none"
+                  >
+                    <option value="verified">Tasdiqlangan</option>
+                    <option value="pending">Kutilmoqda</option>
+                    <option value="rejected">Rad etilgan</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="admin-edit-difficulty"
+                    className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
+                  >
+                    Qiyinlik darajasi
+                  </label>
+                  <select
+                    id="admin-edit-difficulty"
+                    value={editDraft.difficulty}
+                    onChange={(e) =>
+                      setEditDraft((prev) => ({
+                        ...prev,
+                        difficulty: e.target.value as 'easy' | 'medium' | 'heavy',
+                      }))
+                    }
+                    className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-accent focus:outline-none"
+                  >
+                    <option value="easy">Oson</option>
+                    <option value="medium">O&apos;rtacha</option>
+                    <option value="heavy">Murakkab</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="admin-edit-pages"
+                    className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
+                  >
+                    Standart betlar soni
+                  </label>
+                  <input
+                    id="admin-edit-pages"
+                    type="number"
+                    min={1}
+                    max={20000}
+                    value={editDraft.default_pages}
+                    onChange={(e) =>
+                      setEditDraft((prev) => ({ ...prev, default_pages: e.target.value }))
+                    }
+                    className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary tabular-nums focus:border-accent focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="admin-edit-year"
+                    className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
+                  >
+                    Nashr yili
+                  </label>
+                  <input
+                    id="admin-edit-year"
+                    type="number"
+                    min={500}
+                    max={2100}
+                    value={editDraft.published_year}
+                    onChange={(e) =>
+                      setEditDraft((prev) => ({ ...prev, published_year: e.target.value }))
+                    }
+                    placeholder="Masalan: 2024"
+                    className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary tabular-nums focus:border-accent focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="admin-edit-language"
+                    className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
+                  >
+                    Til kodi
+                  </label>
+                  <select
+                    id="admin-edit-language"
+                    value={editDraft.language}
+                    onChange={(e) =>
+                      setEditDraft((prev) => ({ ...prev, language: e.target.value }))
+                    }
+                    className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-accent focus:outline-none"
+                  >
+                    <option value="uz">O&apos;zbek (uz)</option>
+                    <option value="ru">Rus (ru)</option>
+                    <option value="en">Ingliz (en)</option>
+                    <option value="ar">Arab (ar)</option>
+                    <option value="tr">Turk (tr)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="admin-edit-isbn"
+                    className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
+                  >
+                    ISBN-13 (ixtiyoriy)
+                  </label>
+                  <input
+                    id="admin-edit-isbn"
+                    type="text"
+                    maxLength={17}
+                    value={editDraft.isbn_13}
+                    onChange={(e) =>
+                      setEditDraft((prev) => ({ ...prev, isbn_13: e.target.value }))
+                    }
+                    placeholder="978..."
+                    className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm font-mono text-primary focus:border-accent focus:outline-none"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label
+                    htmlFor="admin-edit-description"
+                    className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
+                  >
+                    Kitob tavsifi / annotatsiya
+                  </label>
+                  <textarea
+                    id="admin-edit-description"
+                    rows={3}
+                    value={editDraft.description}
+                    onChange={(e) =>
+                      setEditDraft((prev) => ({ ...prev, description: e.target.value }))
+                    }
+                    placeholder="Kitob haqida qisqacha ma'lumot..."
+                    className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-accent focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-line">
+                <button
+                  type="button"
+                  disabled={savingBook}
+                  onClick={() => setEditingBook(null)}
+                  className="rounded-xl border border-line bg-elevated px-4 py-2 text-xs sm:text-sm font-semibold text-primary hover:bg-surface disabled:opacity-50"
+                >
+                  Bekor qilish
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingBook}
+                  className="inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-2 text-xs sm:text-sm font-semibold text-stone-950 shadow-sm transition hover:bg-accentHover disabled:opacity-50"
+                >
+                  {savingBook ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Check className="h-4 w-4" />
+                  )}
+                  Saqlash
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

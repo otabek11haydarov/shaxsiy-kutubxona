@@ -103,6 +103,7 @@ interface LibraryContextValue {
   exportBackupJson: () => void;
   importBackupJson: (rawJson: string) => Promise<ImportResult>;
   resetToSeedData: () => Promise<void>;
+  refreshLibrary: () => Promise<void>;
   pushToast: (message: string, type?: ToastItem['type']) => void;
   dismissToast: (id: string) => void;
 }
@@ -1414,6 +1415,11 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     await importStarterPlan();
   }, [importStarterPlan]);
 
+  const refreshLibrary = useCallback(async () => {
+    await silentSync(true);
+    broadcastChange();
+  }, [silentSync, broadcastChange]);
+
   const showOnboarding = Boolean(user && !shelfLoading && books.length === 0 && !onboardingDismissed);
 
   const value: LibraryContextValue = {
@@ -1454,6 +1460,7 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     exportBackupJson,
     importBackupJson,
     resetToSeedData,
+    refreshLibrary,
     pushToast,
     dismissToast,
   };

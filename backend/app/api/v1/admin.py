@@ -7,16 +7,42 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response, status
+from fastapi import (
+    APIRouter,
+    Body,
+    Depends,
+    File,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 from fastapi.responses import StreamingResponse
-from sqlalchemy import and_, case, desc, func, or_, select, update
+from sqlalchemy import and_, case, delete, desc, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.books import _book_eager_options, serialize_book_read
+from app.core.config import get_settings
 from app.core.database import get_db
-from app.core.normalize import normalize_text
+from app.core.normalize import normalize_text, slugify_uz
 from app.core.security import require_admin
-from app.models.catalog import Author, Book, BookAuthor, VerificationStatus
+from app.models.catalog import (
+    Author,
+    AuthorRole,
+    Book,
+    BookAuthor,
+    BookGenre,
+    CoverSource,
+    Genre,
+    VerificationStatus,
+)
+from app.services.storage import (
+    MAX_COVER_SIZE_BYTES,
+    mirror_external_cover,
+    upload_cover_bytes,
+)
 from app.models.observability import AdminAuditLog, ErrorLog, RequestLog, UserSession
 from app.models.user_shelf import User, UserBook, UserRole
 from app.schemas.admin import (
@@ -229,13 +255,131 @@ async def admin_update_book(
     if "difficulty" in fields_set and payload.difficulty is not None:
         changes["difficulty"] = {"from": book.difficulty.value, "to": payload.difficulty.value}
         book.difficulty = payload.difficulty
-    if "default_pages" in fields_set and payload.default_pages is not None:
+    if "default_pages" in fields_set:
         changes["default_pages"] = {"from": book.default_pages, "to": payload.default_pages}
         book.default_pages = payload.default_pages
+    if "published_year" in fields_set:
+        changes["published_year"] = {"from": book.published_year, "to": payload.published_year}
+        book.published_year = payload.published_year
+    if "language" in fields_set and payload.language is not None:
+        cleaned_lang = payload.language.strip().lower()[:10]
+        if cleaned_lang:
+            changes["language"] = {"from": book.language, "to": cleaned_lang}
+            book.language = cleaned_lang
+    if "isbn_13" in fields_set:
+        cleaned_isbn = (
+            payload.isbn_13.replace("-", "").replace(" ", "").strip()
+            if payload.isbn_13
+            else None
+        )
+        if cleaned_isbn:
+            if len(cleaned_isbn) > 13:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="ISBN-13 13 ta belgidan oshmasligi kerak.",
+                )
+            dup_isbn = (
+                await db.execute(
+                    select(Book.id).where(Book.isbn_13 == cleaned_isbn, Book.id != book.id)
+                )
+            ).scalar_one_or_none()
+            if dup_isbn is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Ushbu ISBN-13 boshqa kitobga biriktirilgan.",
+                )
+        else:
+            cleaned_isbn = None
+        changes["isbn_13"] = {"from": book.isbn_13, "to": cleaned_isbn}
+        book.isbn_13 = cleaned_isbn
+    if "description" in fields_set:
+        new_desc = payload.description.strip() if payload.description else None
+        changes["description"] = {"updated": True}
+        book.description = new_desc
     if "cover_url" in fields_set:
         new_cover = payload.cover_url.strip() if payload.cover_url else None
-        changes["cover_url"] = {"from": book.cover_url, "to": new_cover}
-        book.cover_url = new_cover
+        if not new_cover:
+            changes["cover_url"] = {"from": book.cover_url, "to": None}
+            book.cover_url = None
+            book.cover_source = CoverSource.none
+        else:
+            settings = get_settings()
+            is_own_bucket = bool(
+                settings.supabase_storage_bucket
+                and f"/{settings.supabase_storage_bucket}/" in new_cover
+            )
+            final_cover = new_cover
+            final_source = book.cover_source if is_own_bucket else CoverSource.user_upload
+            if not is_own_bucket and new_cover.startswith(("http://", "https://")):
+                mirrored = await mirror_external_cover(str(book.id), new_cover)
+                if mirrored:
+                    final_cover, final_source = mirrored
+            changes["cover_url"] = {"from": book.cover_url, "to": final_cover}
+            book.cover_url = final_cover
+            book.cover_source = final_source
+
+    if "author_names" in fields_set and payload.author_names is not None:
+        old_authors = [ba.author.name for ba in book.book_authors if ba.author is not None]
+        cleaned_authors = [a.strip() for a in payload.author_names if a and a.strip()]
+        book.book_authors.clear()
+        await db.flush()
+
+        seen_author_links: set[tuple[uuid.UUID, AuthorRole]] = set()
+        for idx, raw_author in enumerate(cleaned_authors):
+            norm_author = normalize_text(raw_author)
+            if not norm_author:
+                continue
+            author_obj = (
+                await db.execute(select(Author).where(Author.normalized_name == norm_author))
+            ).scalar_one_or_none()
+            if author_obj is None:
+                author_obj = Author(name=raw_author[:255], normalized_name=norm_author[:255])
+                db.add(author_obj)
+                await db.flush()
+            elif author_obj.name != raw_author:
+                author_obj.name = raw_author[:255]
+
+            role = AuthorRole.author if idx == 0 else AuthorRole.co_author
+            key = (author_obj.id, role)
+            if key not in seen_author_links:
+                seen_author_links.add(key)
+                book.book_authors.append(
+                    BookAuthor(book_id=book.id, author_id=author_obj.id, role=role)
+                )
+        changes["authors"] = {"from": old_authors, "to": cleaned_authors}
+
+    if "genre_names" in fields_set and payload.genre_names is not None:
+        old_genres = [bg.genre.name_uz for bg in book.book_genres if bg.genre is not None]
+        cleaned_genres = [g.strip() for g in payload.genre_names if g and g.strip()]
+        book.book_genres.clear()
+        await db.flush()
+
+        seen_genre_ids: set[uuid.UUID] = set()
+        for idx, raw_genre in enumerate(cleaned_genres):
+            slug = slugify_uz(raw_genre)
+            if not slug:
+                continue
+            genre_obj = (
+                await db.execute(select(Genre).where(Genre.slug == slug))
+            ).scalar_one_or_none()
+            if genre_obj is None:
+                genre_obj = Genre(
+                    slug=slug[:100],
+                    name_uz=raw_genre[:120],
+                    name_en=raw_genre[:120],
+                )
+                db.add(genre_obj)
+                await db.flush()
+            if genre_obj.id not in seen_genre_ids:
+                seen_genre_ids.add(genre_obj.id)
+                book.book_genres.append(
+                    BookGenre(
+                        book_id=book.id,
+                        genre_id=genre_obj.id,
+                        is_primary=(idx == 0),
+                    )
+                )
+        changes["genres"] = {"from": old_genres, "to": cleaned_genres}
 
     _record_audit(
         db,
@@ -246,12 +390,71 @@ async def admin_update_book(
         details=changes or {"note": "no_op"},
     )
     await db.commit()
+    db.expire(book)
 
     refreshed = (
         await db.execute(
             select(Book)
             .options(*_book_eager_options())
-            .where(Book.id == book.id)
+            .where(Book.id == book_id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
+    return serialize_book_read(refreshed)
+
+
+@router.post("/books/{book_id}/cover", response_model=BookRead)
+async def admin_upload_book_cover(
+    book_id: uuid.UUID,
+    file: UploadFile = File(...),
+    admin_user: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> BookRead:
+    book = (
+        await db.execute(
+            select(Book)
+            .options(*_book_eager_options())
+            .where(Book.id == book_id, Book.deleted_at.is_(None))
+        )
+    ).scalar_one_or_none()
+    if book is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Kitob topilmadi.")
+
+    raw = await file.read(MAX_COVER_SIZE_BYTES + 1)
+    if len(raw) > MAX_COVER_SIZE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Rasm hajmi 5 MB dan oshmasligi kerak.",
+        )
+
+    try:
+        public_url = await upload_cover_bytes(str(book.id), raw, content_type=file.content_type)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
+
+    old_cover = book.cover_url
+    book.cover_url = public_url
+    book.cover_source = CoverSource.user_upload
+    _record_audit(
+        db,
+        admin_user_id=admin_user.id,
+        action="upload_book_cover",
+        target_type="book",
+        target_id=str(book.id),
+        details={"from": old_cover, "to": public_url},
+    )
+    await db.commit()
+    db.expire(book)
+
+    refreshed = (
+        await db.execute(
+            select(Book)
+            .options(*_book_eager_options())
+            .where(Book.id == book_id)
             .execution_options(populate_existing=True)
         )
     ).scalar_one()

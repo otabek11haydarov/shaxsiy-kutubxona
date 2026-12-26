@@ -341,10 +341,31 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
     unmount();
     vi.restoreAllMocks();
 
-    // 5b. Admin user sees Admin Panel and can switch across all 5 Uzbek tabs
+    // 5b. Admin user sees Admin Panel and can switch across all tabs + edit full book details
     const adminUser = { ...MOCK_USER, role: 'admin' as const, is_active: true };
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    let adminBookPatchBody: Record<string, unknown> | null = null;
+    let adminCatalogBook = {
+      id: 'cat-pending-1',
+      title: 'Yangi Kutilayotgan Kitob',
+      authors: [{ id: 'a-9', name: 'Test Muallif', role: 'author' }],
+      genres: [{ slug: 'tarix', name_uz: 'Tarix', is_primary: true }],
+      isbn_13: null,
+      google_books_id: null,
+      default_pages: 310,
+      language: 'uz',
+      published_year: 2024 as number | null,
+      difficulty: 'medium',
+      description: null as string | null,
+      cover_url: null as string | null,
+      cover_source: 'none',
+      verification_status: 'pending',
+      readers_count: 1,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input);
+      const method = (init?.method || 'GET').toUpperCase();
       if (url.includes('/bootstrap')) {
         return jsonResponse({
           user: adminUser,
@@ -352,6 +373,12 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
           logs: [],
           summary: makeAnalyticsSummary(),
         });
+      }
+      if (url.endsWith('/genres')) {
+        return jsonResponse([
+          { slug: 'tarix', name_uz: 'Tarix' },
+          { slug: 'ozbek-adabiyoti', name_uz: "O'zbek adabiyoti" },
+        ]);
       }
       if (url.endsWith('/admin/overview')) {
         return jsonResponse({
@@ -362,29 +389,34 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
           total_errors_24h: 2,
         });
       }
+      if (url.includes('/admin/books/cat-pending-1') && method === 'PATCH') {
+        adminBookPatchBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        adminCatalogBook = {
+          ...adminCatalogBook,
+          title: String(adminBookPatchBody.title ?? adminCatalogBook.title),
+          authors: Array.isArray(adminBookPatchBody.author_names)
+            ? (adminBookPatchBody.author_names as string[]).map((name, i) => ({
+                id: `a-edit-${i}`,
+                name,
+                role: i === 0 ? 'author' : 'co_author',
+              }))
+            : adminCatalogBook.authors,
+          genres: Array.isArray(adminBookPatchBody.genre_names)
+            ? (adminBookPatchBody.genre_names as string[]).map((name_uz, i) => ({
+                slug: `g-edit-${i}`,
+                name_uz,
+                is_primary: i === 0,
+              }))
+            : adminCatalogBook.genres,
+          cover_url: (adminBookPatchBody.cover_url as string | null) ?? adminCatalogBook.cover_url,
+          published_year:
+            (adminBookPatchBody.published_year as number | null) ?? adminCatalogBook.published_year,
+        };
+        return jsonResponse(adminCatalogBook);
+      }
       if (url.includes('/admin/books')) {
         return jsonResponse({
-          items: [
-            {
-              id: 'cat-pending-1',
-              title: 'Yangi Kutilayotgan Kitob',
-              authors: [{ id: 'a-9', name: 'Test Muallif', role: 'author' }],
-              genres: [{ slug: 'tarix', name_uz: 'Tarix', is_primary: true }],
-              isbn_13: null,
-              google_books_id: null,
-              default_pages: 310,
-              language: 'uz',
-              published_year: 2024,
-              difficulty: 'medium',
-              description: null,
-              cover_url: null,
-              cover_source: 'none',
-              verification_status: 'pending',
-              readers_count: 1,
-              created_at: new Date().toISOString(),
-              updated_at: new Date().toISOString(),
-            },
-          ],
+          items: [adminCatalogBook],
           total: 1,
           page: 1,
           page_size: 25,
@@ -510,11 +542,34 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
     expect(await screen.findByRole('heading', { name: /Admin Panel/i })).toBeInTheDocument();
     expect(await screen.findByText('Global katalog moderatsiya holati')).toBeInTheDocument();
 
-    // Tab 2: Kitoblar moderatsiyasi
+    // Tab 2: Kitoblar moderatsiyasi + Full Book Details Editor Modal
     await user.click(screen.getByRole('tab', { name: /Kitoblar moderatsiyasi/i }));
     expect(await screen.findByText('Yangi Kutilayotgan Kitob')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Tasdiqlash/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Rad etish/i })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Tahrirlash/i }));
+    const editDialog = await screen.findByRole('dialog');
+    const authorsInput = within(editDialog).getByLabelText(/Muallif\(lar\)/i);
+    await user.clear(authorsInput);
+    await user.type(authorsInput, 'Abdulla Qodiriy');
+    await user.selectOptions(within(editDialog).getByLabelText(/Asosiy janr/i), "O'zbek adabiyoti");
+    const coverInput = within(editDialog).getByLabelText(/Muqova rasmi/i);
+    await user.type(coverInput, 'https://example.com/new-cover.jpg');
+    const yearInput = within(editDialog).getByLabelText(/Nashr yili/i);
+    await user.clear(yearInput);
+    await user.type(yearInput, '2025');
+    await user.click(within(editDialog).getByRole('button', { name: /Saqlash/i }));
+
+    await waitFor(() => {
+      expect(adminBookPatchBody).toMatchObject({
+        author_names: ['Abdulla Qodiriy'],
+        genre_names: ["O'zbek adabiyoti"],
+        cover_url: 'https://example.com/new-cover.jpg',
+        published_year: 2025,
+      });
+    });
+    expect(await screen.findByText(/Abdulla Qodiriy/i)).toBeInTheDocument();
 
     // Tab 3: Foydalanuvchilar
     await user.click(screen.getByRole('tab', { name: /Foydalanuvchilar/i }));
