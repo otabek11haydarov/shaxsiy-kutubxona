@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Award, BookOpenCheck, Star, X } from 'lucide-react';
 import { Book, CompleteBookPayload } from '../types/book';
+import { useI18n } from '../i18n/I18nContext';
+import type { TranslationKey } from '../i18n/uz';
 
 interface LogPagesModalProps {
   book: Book | null;
@@ -11,14 +13,6 @@ interface LogPagesModalProps {
   onCompleteBook: (bookId: string, payload: CompleteBookPayload) => void;
 }
 
-const RATING_LABELS: Record<number, string> = {
-  1: 'Juda sust',
-  2: "O'rtacha",
-  3: 'Yaxshi',
-  4: 'Juda yaxshi',
-  5: 'Shoh asar!',
-};
-
 export const LogPagesModal: React.FC<LogPagesModalProps> = ({
   book,
   mode,
@@ -27,6 +21,7 @@ export const LogPagesModal: React.FC<LogPagesModalProps> = ({
   onLogPages,
   onCompleteBook,
 }) => {
+  const { t } = useI18n();
   // Custom log state
   const [inputMode, setInputMode] = useState<'delta' | 'target'>('delta');
   const [deltaPages, setDeltaPages] = useState('25');
@@ -70,21 +65,20 @@ export const LogPagesModal: React.FC<LogPagesModalProps> = ({
       ? Math.round(Number(deltaPages) || 0)
       : Math.round((Number(targetPage) || 0) - book.currentPage);
 
-  const previewNewPage = Math.min(book.totalPages, Math.max(book.currentPage, book.currentPage + Math.max(0, computedDelta)));
+  const previewNewPage = Math.min(
+    book.totalPages,
+    Math.max(book.currentPage, book.currentPage + Math.max(0, computedDelta))
+  );
   const previewPct = Math.round((previewNewPage / Math.max(1, book.totalPages)) * 100);
 
   const handleLogSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (remaining === 0) {
-      setError("Bu kitobning barcha sahifalari o'qib bo'lingan.");
+      setError(t('card.readyToFinish'));
       return;
     }
     if (computedDelta <= 0) {
-      setError(
-        inputMode === 'delta'
-          ? "Kamida 1 bet kiriting."
-          : `Hozirgi sahifadan (${book.currentPage}) kattaroq bet kiriting.`
-      );
+      setError(t('logModal.errInvalidPages'));
       return;
     }
     onLogPages(book.id, computedDelta);
@@ -101,6 +95,8 @@ export const LogPagesModal: React.FC<LogPagesModalProps> = ({
     });
     onClose();
   };
+
+  const ratingKey = `rating.${rating}` as TranslationKey;
 
   return (
     <div
@@ -131,7 +127,7 @@ export const LogPagesModal: React.FC<LogPagesModalProps> = ({
             </div>
             <div className="min-w-0">
               <h2 id="log-modal-title" className="font-serif text-lg font-bold text-primary truncate">
-                {mode === 'complete' ? "Mutolaani yakunlash" : "O'qilgan betlarni kiritish"}
+                {mode === 'complete' ? t('logModal.completeTitle') : t('logModal.logTitle')}
               </h2>
               <p className="text-xs text-muted truncate">{book.title}</p>
             </div>
@@ -139,7 +135,7 @@ export const LogPagesModal: React.FC<LogPagesModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Oynani yopish"
+            aria-label={t('logModal.closeAria')}
             className="rounded-lg p-1.5 text-muted hover:bg-elevated hover:text-primary"
           >
             <X className="h-5 w-5" />
@@ -171,7 +167,7 @@ export const LogPagesModal: React.FC<LogPagesModalProps> = ({
                     : 'text-muted hover:text-primary'
                 }`}
               >
-                Qo&apos;shiladigan betlar
+                {t('logModal.quickAddLabel')}
               </button>
               <button
                 type="button"
@@ -185,14 +181,14 @@ export const LogPagesModal: React.FC<LogPagesModalProps> = ({
                     : 'text-muted hover:text-primary'
                 }`}
               >
-                Hozirgi kelgan betim
+                {t('modal.fieldCurrentPage')}
               </button>
             </div>
 
             {inputMode === 'delta' ? (
               <div>
                 <label htmlFor="delta-pages-input" className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5">
-                  Nechta bet o&apos;qidingiz? (Qolgan: {remaining} bet)
+                  {t('logModal.pagesInputLabel')} ({t('logModal.remainingPages', { pages: remaining })})
                 </label>
                 <input
                   id="delta-pages-input"
@@ -215,7 +211,7 @@ export const LogPagesModal: React.FC<LogPagesModalProps> = ({
                       onClick={() => setDeltaPages(String(Math.min(remaining || preset, preset)))}
                       className="rounded-lg border border-line bg-elevated px-2.5 py-1 text-xs font-semibold text-primary transition hover:border-accent hover:text-accent tabular-nums"
                     >
-                      +{preset} bet
+                      +{t('card.plusPages', { count: preset })}
                     </button>
                   ))}
                 </div>
@@ -223,7 +219,7 @@ export const LogPagesModal: React.FC<LogPagesModalProps> = ({
             ) : (
               <div>
                 <label htmlFor="target-page-input" className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5">
-                  Qaysi betga keldingiz? (Hozir: {book.currentPage} / {book.totalPages})
+                  {t('modal.fieldCurrentPage')} ({book.currentPage} / {book.totalPages})
                 </label>
                 <input
                   id="target-page-input"
@@ -244,9 +240,9 @@ export const LogPagesModal: React.FC<LogPagesModalProps> = ({
             {/* Live Preview */}
             <div className="rounded-xl border border-line bg-elevated/70 p-3.5 text-xs space-y-2">
               <div className="flex items-center justify-between tabular-nums">
-                <span className="text-muted">Yangi ko&apos;rsatkich:</span>
+                <span className="text-muted">{t('logModal.newResultPreview')}</span>
                 <span className="font-bold text-primary">
-                  {previewNewPage} / {book.totalPages} bet ({previewPct}%)
+                  {t('card.pageFraction', { current: previewNewPage, total: book.totalPages })} ({previewPct}%)
                 </span>
               </div>
               <div className="h-2 w-full overflow-hidden rounded-full bg-surface">
@@ -263,13 +259,13 @@ export const LogPagesModal: React.FC<LogPagesModalProps> = ({
                 onClick={onClose}
                 className="rounded-xl border border-line bg-elevated px-4 py-2 text-sm font-medium text-primary hover:border-muted"
               >
-                Bekor qilish
+                {t('common.cancel')}
               </button>
               <button
                 type="submit"
                 className="rounded-xl bg-accent px-5 py-2 text-sm font-semibold text-stone-950 hover:bg-accentHover"
               >
-                Betlarni saqlash
+                {t('logModal.saveBtn')}
               </button>
             </div>
           </form>
@@ -277,7 +273,7 @@ export const LogPagesModal: React.FC<LogPagesModalProps> = ({
           <form onSubmit={handleCompleteSubmit} className="p-5 space-y-4">
             <div className="text-center py-2">
               <p className="text-xs font-semibold uppercase tracking-wider text-muted mb-2.5">
-                Kitobga bahoyingizni tanlang
+                {t('logModal.pickRatingPrompt')}
               </p>
               <div className="flex items-center justify-center gap-2">
                 {[1, 2, 3, 4, 5].map((star) => (
@@ -285,7 +281,7 @@ export const LogPagesModal: React.FC<LogPagesModalProps> = ({
                     key={star}
                     type="button"
                     onClick={() => setRating(star)}
-                    aria-label={`${star} yulduz`}
+                    aria-label={t('modal.starAria', { star })}
                     className="p-1 transition-transform hover:scale-115 focus:outline-none"
                   >
                     <Star
@@ -299,7 +295,7 @@ export const LogPagesModal: React.FC<LogPagesModalProps> = ({
                 ))}
               </div>
               <p className="mt-2 text-sm font-semibold text-accent">
-                {rating} / 5 — {RATING_LABELS[rating]}
+                {rating} / 5 — {t(ratingKey)}
               </p>
             </div>
 
@@ -311,10 +307,7 @@ export const LogPagesModal: React.FC<LogPagesModalProps> = ({
                   onChange={(e) => setLogRemainingPages(e.target.checked)}
                   className="mt-0.5 h-4 w-4 rounded accent-amber-500"
                 />
-                <span>
-                  Qolgan <strong className="tabular-nums">{remaining} bet</strong>ni ham bugungi
-                  o&apos;qish jurnaliga qo&apos;shish
-                </span>
+                <span>{t('logModal.logRemainingCheckbox', { pages: remaining })}</span>
               </label>
             )}
 
@@ -325,19 +318,19 @@ export const LogPagesModal: React.FC<LogPagesModalProps> = ({
                 onChange={(e) => setRereadOnPaper(e.target.checked)}
                 className="mt-0.5 h-4 w-4 rounded accent-amber-500"
               />
-              <span>Qog&apos;oz kitobda qayta o&apos;qish ro&apos;yxatiga belgilash</span>
+              <span>{t('logModal.rereadCheckbox')}</span>
             </label>
 
             <div>
               <label htmlFor="complete-notes" className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5">
-                Yakuniy taassurot va xulosa
+                {t('logModal.finalNotesLabel')}
               </label>
               <textarea
                 id="complete-notes"
                 rows={3}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Bu asardan olgan eng muhim xulosalaringiz..."
+                placeholder={t('logModal.finalNotesPlaceholder')}
                 className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary placeholder:text-muted/60 focus:border-accent focus:outline-none resize-none"
               />
             </div>
@@ -348,13 +341,13 @@ export const LogPagesModal: React.FC<LogPagesModalProps> = ({
                 onClick={onClose}
                 className="rounded-xl border border-line bg-elevated px-4 py-2 text-sm font-medium text-primary hover:border-muted"
               >
-                Bekor qilish
+                {t('common.cancel')}
               </button>
               <button
                 type="submit"
                 className="rounded-xl bg-emerald-500 px-5 py-2 text-sm font-semibold text-stone-950 shadow-sm transition hover:bg-emerald-400"
               >
-                O&apos;qiganlarimga o&apos;tkazish
+                {t('logModal.moveToCompletedBtn')}
               </button>
             </div>
           </form>

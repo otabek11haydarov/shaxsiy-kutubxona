@@ -40,6 +40,7 @@ export interface Book {
   title: string;
   author: string;
   genre: string;
+  genreEn?: string | null;
   status: BookStatus;
   format: BookFormat;
   track: BookTrack | null;

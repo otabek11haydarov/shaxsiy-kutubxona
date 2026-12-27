@@ -15,12 +15,13 @@ import {
 } from 'lucide-react';
 import {
   Book,
-  QUARTER_LABELS,
-  RESERVE_LABELS,
   ReadingLog,
-  STATUS_LABELS,
-  formatUzbekDate,
 } from '../types/book';
+import {
+  formatLocalizedDate,
+  translateGenre,
+  useI18n,
+} from '../i18n/I18nContext';
 import { BookCoverArt, FormatBadge, TrackBadge } from './BookCard';
 
 interface BookDetailDrawerProps {
@@ -50,6 +51,7 @@ export const BookDetailDrawer: React.FC<BookDetailDrawerProps> = ({
   onStartReading,
   onOpenComplete,
 }) => {
+  const { lang, t } = useI18n();
   const [notesDraft, setNotesDraft] = useState('');
   const [newQuote, setNewQuote] = useState('');
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -107,7 +109,7 @@ export const BookDetailDrawer: React.FC<BookDetailDrawerProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-line px-6 py-4">
           <span className="text-xs font-semibold uppercase tracking-wider text-accent">
-            {STATUS_LABELS[book.status]}
+            {t(`status.${book.status}`)}
           </span>
           <div className="flex items-center gap-1.5">
             <button
@@ -116,12 +118,12 @@ export const BookDetailDrawer: React.FC<BookDetailDrawerProps> = ({
               className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-elevated px-3 py-1.5 text-xs font-semibold text-primary transition hover:border-accent hover:text-accent"
             >
               <Edit3 className="h-3.5 w-3.5" />
-              Tahrirlash
+              {t('drawer.editBtn')}
             </button>
             <button
               type="button"
               onClick={onClose}
-              aria-label="Panelni yopish"
+              aria-label={t('drawer.closeAria')}
               className="rounded-lg p-1.5 text-muted transition hover:bg-elevated hover:text-primary"
             >
               <X className="h-5 w-5" />
@@ -144,16 +146,16 @@ export const BookDetailDrawer: React.FC<BookDetailDrawerProps> = ({
                 <FormatBadge format={book.format} compact />
                 {book.track && <TrackBadge track={book.track} />}
                 <span className="rounded-full border border-line bg-elevated px-2.5 py-0.5 text-[11px] font-medium text-muted">
-                  {book.genre}
+                  {translateGenre(book.genre, lang, book.genreEn)}
                 </span>
                 {book.quarter && (
                   <span className="rounded-full border border-line bg-elevated px-2.5 py-0.5 text-[11px] font-medium text-muted">
-                    {QUARTER_LABELS[book.quarter]}
+                    {t(`quarter.${book.quarter}`)}
                   </span>
                 )}
                 {book.reserveCategory && (
                   <span className="rounded-full border border-line bg-elevated px-2.5 py-0.5 text-[11px] font-medium text-muted">
-                    {RESERVE_LABELS[book.reserveCategory]}
+                    {t(`reserve.cat.${book.reserveCategory}`)}
                   </span>
                 )}
               </div>
@@ -162,19 +164,19 @@ export const BookDetailDrawer: React.FC<BookDetailDrawerProps> = ({
                 <div className="flex items-center gap-1.5">
                   <BookOpen className="h-3.5 w-3.5 text-accent" />
                   <span>
-                    {book.currentPage} / {book.totalPages} bet ({progressPct}%)
+                    {t('card.pageFraction', { current: book.currentPage, total: book.totalPages })} · {progressPct}%
                   </span>
                 </div>
                 {book.startedAt && (
                   <div className="flex items-center gap-1.5">
                     <Calendar className="h-3.5 w-3.5 text-muted" />
-                    <span>Boshlangan: {formatUzbekDate(book.startedAt)}</span>
+                    <span>{t('drawer.startedAt', { date: formatLocalizedDate(book.startedAt, lang) })}</span>
                   </div>
                 )}
                 {book.completedAt && (
                   <div className="flex items-center gap-1.5 text-emerald-500">
                     <CheckCircle2 className="h-3.5 w-3.5" />
-                    <span>Tugatilgan: {formatUzbekDate(book.completedAt)}</span>
+                    <span>{t('drawer.completedAt', { date: formatLocalizedDate(book.completedAt, lang) })}</span>
                   </div>
                 )}
               </div>
@@ -190,7 +192,7 @@ export const BookDetailDrawer: React.FC<BookDetailDrawerProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-stone-950 transition hover:bg-accentHover"
               >
                 <Play className="h-3.5 w-3.5 fill-current" />
-                {book.status === 'completed' ? "Qayta o'qishni boshlash" : "O'qishni boshlash"}
+                {book.status === 'completed' ? t('drawer.startOnPaperBtn') : t('drawer.startReadingBtn')}
               </button>
             )}
             {book.status === 'reading' && (
@@ -200,7 +202,7 @@ export const BookDetailDrawer: React.FC<BookDetailDrawerProps> = ({
                 className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-semibold text-stone-950 transition hover:bg-emerald-400"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                Tugatdim
+                {t('drawer.completeBtn')}
               </button>
             )}
             <button
@@ -213,7 +215,7 @@ export const BookDetailDrawer: React.FC<BookDetailDrawerProps> = ({
               }`}
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              {book.rereadOnPaper ? "Qog'ozda qayta o'qish: Yoqilgan" : "Qog'ozda qayta o'qish"}
+              {book.rereadOnPaper ? t('drawer.rereadCheckboxTitle') : t('reserve.cat.paper_reread')}
             </button>
           </div>
 
@@ -221,10 +223,10 @@ export const BookDetailDrawer: React.FC<BookDetailDrawerProps> = ({
           <div className="rounded-xl border border-line bg-elevated/60 p-4 flex items-center justify-between">
             <div>
               <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
-                Shaxsiy baho
+                {t('drawer.ratingLabel')}
               </h3>
               <p className="text-xs text-muted mt-0.5">
-                {book.rating ? `${book.rating} / 5 yulduz` : 'Hali baholanmagan'}
+                {book.rating ? `${book.rating} / 5` : '—'}
               </p>
             </div>
             <div className="flex items-center gap-1">
@@ -233,7 +235,7 @@ export const BookDetailDrawer: React.FC<BookDetailDrawerProps> = ({
                   key={star}
                   type="button"
                   onClick={() => onUpdateBook(book.id, { rating: star })}
-                  aria-label={`${star} yulduz qo'yish`}
+                  aria-label={t('modal.starAria', { star })}
                   className="p-1 transition-transform hover:scale-110"
                 >
                   <Star
@@ -252,7 +254,7 @@ export const BookDetailDrawer: React.FC<BookDetailDrawerProps> = ({
           <section>
             <div className="flex items-center justify-between mb-2">
               <h3 className="font-serif text-base font-bold text-primary">
-                Shaxsiy qaydlar va mulohazalar
+                {t('drawer.notesLabel')}
               </h3>
               {notesChanged && (
                 <button
@@ -261,7 +263,7 @@ export const BookDetailDrawer: React.FC<BookDetailDrawerProps> = ({
                   className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1 text-xs font-semibold text-stone-950 hover:bg-accentHover"
                 >
                   <Save className="h-3 w-3" />
-                  Saqlash
+                  {t('drawer.notesSaveBtn')}
                 </button>
               )}
             </div>
@@ -269,7 +271,7 @@ export const BookDetailDrawer: React.FC<BookDetailDrawerProps> = ({
               rows={4}
               value={notesDraft}
               onChange={(e) => setNotesDraft(e.target.value)}
-              placeholder="Asardan olgan asosiy g'oyalar, taassurotlar va xulosalaringizni yozib boring..."
+              placeholder={t('drawer.notesPlaceholder')}
               className="w-full rounded-xl border border-line bg-elevated px-3.5 py-3 text-sm text-primary placeholder:text-muted/60 focus:border-accent focus:outline-none resize-y"
             />
           </section>
@@ -279,7 +281,7 @@ export const BookDetailDrawer: React.FC<BookDetailDrawerProps> = ({
             <div className="flex items-center gap-2 mb-3">
               <MessageSquareQuote className="h-4 w-4 text-accent" />
               <h3 className="font-serif text-base font-bold text-primary">
-                Sevimli iqtiboslar ({book.quotes.length})
+                {t('drawer.quotesLabel', { count: book.quotes.length })}
               </h3>
             </div>
 
@@ -296,7 +298,7 @@ export const BookDetailDrawer: React.FC<BookDetailDrawerProps> = ({
                     <button
                       type="button"
                       onClick={() => onRemoveQuote(book.id, idx)}
-                      aria-label="Iqtibosni o'chirish"
+                      aria-label={t('drawer.quoteDeleteAria')}
                       className="absolute right-2.5 top-2.5 rounded-md p-1 text-muted opacity-70 transition hover:bg-red-500/15 hover:text-red-400 hover:opacity-100"
                     >
                       <X className="h-3.5 w-3.5" />
@@ -306,7 +308,7 @@ export const BookDetailDrawer: React.FC<BookDetailDrawerProps> = ({
               </ul>
             ) : (
               <p className="text-xs text-muted mb-3">
-                Hali iqtibos qo&apos;shilmagan. Kitobdagi eng ta&apos;sirli satrlarni saqlab qo&apos;ying.
+                {t('drawer.quotesEmpty')}
               </p>
             )}
 
@@ -315,7 +317,7 @@ export const BookDetailDrawer: React.FC<BookDetailDrawerProps> = ({
                 type="text"
                 value={newQuote}
                 onChange={(e) => setNewQuote(e.target.value)}
-                placeholder="Yangi iqtibos yozing..."
+                placeholder={t('drawer.quoteInputPlaceholder')}
                 className="flex-1 rounded-xl border border-line bg-elevated px-3.5 py-2 text-sm text-primary placeholder:text-muted/60 focus:border-accent focus:outline-none"
               />
               <button
@@ -324,7 +326,7 @@ export const BookDetailDrawer: React.FC<BookDetailDrawerProps> = ({
                 className="inline-flex items-center gap-1 rounded-xl bg-accent px-3.5 py-2 text-xs font-semibold text-stone-950 transition hover:bg-accentHover disabled:opacity-40"
               >
                 <Plus className="h-4 w-4" />
-                Qo&apos;shish
+                {t('drawer.quoteAddBtn')}
               </button>
             </form>
           </section>
@@ -333,7 +335,7 @@ export const BookDetailDrawer: React.FC<BookDetailDrawerProps> = ({
           {bookLogs.length > 0 && (
             <section>
               <h3 className="font-serif text-base font-bold text-primary mb-2.5">
-                So&apos;nggi mutolaa qaydlari
+                {t('drawer.historyLabel', { count: bookLogs.length })}
               </h3>
               <div className="space-y-1.5">
                 {bookLogs.map((log) => (
@@ -341,8 +343,10 @@ export const BookDetailDrawer: React.FC<BookDetailDrawerProps> = ({
                     key={log.id}
                     className="flex items-center justify-between rounded-lg border border-line bg-elevated/50 px-3 py-2 text-xs tabular-nums"
                   >
-                    <span className="text-muted">{formatUzbekDate(log.date)}</span>
-                    <span className="font-semibold text-accent">+{log.pages} bet</span>
+                    <span className="text-muted">{formatLocalizedDate(log.date, lang)}</span>
+                    <span className="font-semibold text-accent">
+                      {t('drawer.historyPlusPages', { pages: log.pages })}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -359,12 +363,12 @@ export const BookDetailDrawer: React.FC<BookDetailDrawerProps> = ({
               className="inline-flex items-center gap-1.5 text-xs font-medium text-red-500/80 transition hover:text-red-500"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              Kitobni kutubxonadan o&apos;chirish
+              {t('drawer.deleteBookBtn')}
             </button>
           ) : (
             <div className="flex items-center justify-between gap-3">
               <span className="text-xs font-medium text-red-400">
-                Haqiqatan ham o&apos;chirmoqchimisiz?
+                {t('drawer.deleteConfirmPrompt')}
               </span>
               <div className="flex items-center gap-2">
                 <button
@@ -372,7 +376,7 @@ export const BookDetailDrawer: React.FC<BookDetailDrawerProps> = ({
                   onClick={() => setConfirmingDelete(false)}
                   className="rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-primary"
                 >
-                  Yo&apos;q
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="button"
@@ -382,7 +386,7 @@ export const BookDetailDrawer: React.FC<BookDetailDrawerProps> = ({
                   }}
                   className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-500"
                 >
-                  Ha, o&apos;chirish
+                  {t('drawer.deleteConfirmYes')}
                 </button>
               </div>
             </div>

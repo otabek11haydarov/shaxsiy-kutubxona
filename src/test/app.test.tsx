@@ -940,4 +940,107 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
       });
     });
   });
+
+  it('9. UZ / EN til almashtirgichi Login, Dashboard, Javonlar, Modal va Admin Panel bo‘ylab bir zumda ishlaydi va foydalanuvchi ma‘lumotlarini o‘zgartirmaydi', async () => {
+    const user = userEvent.setup({ delay: null });
+
+    // 9a. Unauthenticated LoginPage: defaults to UZ, switches to EN and persists only lang key
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/bootstrap') || url.endsWith('/auth/me')) {
+        return jsonResponse({ detail: 'Unauthorized' }, 401);
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const { unmount } = renderWithOAuth();
+    expect(await screen.findByRole('heading', { name: /Google orqali kirish/i })).toBeInTheDocument();
+    expect(document.documentElement.lang).toBe('uz');
+    expect(document.title).toBe('Shaxsiy Kutubxona');
+    expect(localStorage.length).toBe(0);
+
+    await user.click(screen.getByRole('button', { name: /^EN$/i }));
+    expect(await screen.findByRole('heading', { name: /Sign in with Google/i })).toBeInTheDocument();
+    expect(
+      screen.getByText(/Sign-in is restricted to verified Gmail accounts/i)
+    ).toBeInTheDocument();
+    expect(document.documentElement.lang).toBe('en');
+    expect(document.title).toBe('Personal Library');
+    expect(localStorage.getItem('shaxsiy_kutubxona_lang')).toBe('en');
+    expect(localStorage.length).toBe(1);
+
+    unmount();
+    vi.restoreAllMocks();
+
+    // 9b. Authenticated Admin view loads with persisted EN, translates UI & dynamic genre.name_en,
+    // keeps user-authored title/author/notes/quotes intact, and switches back to UZ without reload
+    const adminUser = { ...MOCK_USER, role: 'admin' as const, is_active: true };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/bootstrap')) {
+        return jsonResponse({
+          user: adminUser,
+          shelves: [makeApiUserBook()],
+          logs: [],
+          summary: makeAnalyticsSummary(),
+        });
+      }
+      if (url.endsWith('/admin/overview')) {
+        return jsonResponse({
+          total_users: 2,
+          active_sessions: 1,
+          books_by_status: { verified: 80, pending: 1, rejected: 0 },
+          unresolved_errors_24h: 0,
+          total_errors_24h: 0,
+        });
+      }
+      if (url.includes('/genres')) {
+        return jsonResponse([]);
+      }
+      return jsonResponse({}, 404);
+    });
+
+    renderWithOAuth();
+
+    // Dashboard & TopBar in English
+    expect(await screen.findByText(/Dashboard & Reading Analytics/i)).toBeInTheDocument();
+    expect(screen.getByText('Today: 20 / 20 p.')).toBeInTheDocument();
+    expect(screen.getByText('Completed Books')).toBeInTheDocument();
+    expect(screen.getByText('Total Pages Read')).toBeInTheDocument();
+    expect(screen.getByText('Daily Average Pace')).toBeInTheDocument();
+    expect(screen.getByText('Yearly Plan Progress')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Sign Out/i })).toBeInTheDocument();
+
+    // Dynamic genre uses genre.name_en ("Religious History"), while title & author stay untouched
+    expect(screen.getAllByText('Religious History').length).toBeGreaterThan(0);
+    expect(
+      screen.getByRole('heading', { level: 3, name: "Qissasi Rabg'uziy (1-qism)" })
+    ).toBeInTheDocument();
+    expect(screen.getByText("Nosiriddin Rabg'uziy")).toBeInTheDocument();
+
+    // Open Book Detail Drawer -> personal notes & quote remain untouched
+    await user.click(screen.getByRole('heading', { level: 3, name: "Qissasi Rabg'uziy (1-qism)" }));
+    expect(await screen.findByDisplayValue('Muhim asar')).toBeInTheDocument();
+    expect(screen.getByText(/Ilm eng oliy boylikdir\./i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Close drawer/i }));
+
+    // Open Add Book modal in English
+    await user.click(screen.getByRole('button', { name: /Add Book/i }));
+    expect(await screen.findByRole('heading', { name: /Add New Book/i })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Close modal/i }));
+
+    // Open Admin Panel in English
+    const adminNavBtns = screen.getAllByRole('button', { name: /Admin Panel/i });
+    await user.click(adminNavBtns[0]);
+    expect(await screen.findByRole('tab', { name: /Catalog Moderation/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /User Requests/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Errors & Logs/i })).toBeInTheDocument();
+
+    // Toggle back to UZ in TopBar -> instant switch without reload
+    await user.click(screen.getByRole('button', { name: /^UZ$/i }));
+    expect(await screen.findByRole('tab', { name: /Kitoblar moderatsiyasi/i })).toBeInTheDocument();
+    expect(document.documentElement.lang).toBe('uz');
+    expect(document.title).toBe('Shaxsiy Kutubxona');
+    expect(localStorage.getItem('shaxsiy_kutubxona_lang')).toBe('uz');
+  });
 });

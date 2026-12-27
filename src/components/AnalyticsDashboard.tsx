@@ -25,13 +25,17 @@ import {
 import {
   ActiveView,
   Book,
-  QUARTER_LABELS,
   QUARTER_ORDER,
-  formatUzbekDate,
-  formatUzbekShortDate,
   getLastNDays,
 } from '../types/book';
 import { useLibraryStore } from '../hooks/useLibraryStore';
+import {
+  formatLocalizedDate,
+  formatLocalizedShortDate,
+  formatNumber,
+  translateGenre,
+  useI18n,
+} from '../i18n/I18nContext';
 import { BookCard } from './BookCard';
 
 interface AnalyticsDashboardProps {
@@ -92,6 +96,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
     logPages,
   } = useLibraryStore();
 
+  const { lang, t } = useI18n();
   const [genreScope, setGenreScope] = useState<'all' | 'completed'>('all');
 
   const isDark = theme === 'dark';
@@ -174,8 +179,8 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
     if (analyticsSummary && analyticsSummary.last_14_days.length > 0) {
       return analyticsSummary.last_14_days.map((pt) => ({
         date: pt.date,
-        label: formatUzbekShortDate(pt.date),
-        fullDate: formatUzbekDate(pt.date),
+        label: formatLocalizedShortDate(pt.date, lang),
+        fullDate: formatLocalizedDate(pt.date, lang),
         pages: pt.pages,
         metGoal: pt.goal_reached,
       }));
@@ -189,35 +194,36 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
       const pages = pagesByDate[dateStr] ?? 0;
       return {
         date: dateStr,
-        label: formatUzbekShortDate(dateStr),
-        fullDate: formatUzbekDate(dateStr),
+        label: formatLocalizedShortDate(dateStr, lang),
+        fullDate: formatLocalizedDate(dateStr, lang),
         pages,
         metGoal: pages >= dailyGoal,
       };
     });
-  }, [analyticsSummary, readingLogs, todayStr, dailyGoal]);
+  }, [analyticsSummary, readingLogs, todayStr, dailyGoal, lang]);
 
   // Chart (b): Genre distribution donut
   const genreData = useMemo(() => {
     const source = genreScope === 'completed' ? completedBooks : books;
-    const map = new Map<string, { count: number; pages: number }>();
+    const map = new Map<string, { count: number; pages: number; genreEn?: string | null }>();
     for (const book of source) {
-      const existing = map.get(book.genre) ?? { count: 0, pages: 0 };
+      const existing = map.get(book.genre) ?? { count: 0, pages: 0, genreEn: book.genreEn };
       map.set(book.genre, {
         count: existing.count + 1,
         pages: existing.pages + book.totalPages,
+        genreEn: existing.genreEn || book.genreEn,
       });
     }
     const totalCount = Math.max(1, source.length);
     return Array.from(map.entries())
-      .map(([name, info]) => ({
-        name,
+      .map(([rawGenre, info]) => ({
+        name: translateGenre(rawGenre, lang, info.genreEn),
         value: info.count,
         pages: info.pages,
         share: Math.round((info.count / totalCount) * 100),
       }))
       .sort((a, b) => b.value - a.value);
-  }, [books, completedBooks, genreScope]);
+  }, [books, completedBooks, genreScope, lang]);
 
   // Chart (c): Q1-Q4 progress horizontal bars
   const quarterData = useMemo(() => {
@@ -232,7 +238,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
       const doneBooks = qBooks.filter((b) => b.status === 'completed').length;
       return {
         quarter: q,
-        label: QUARTER_LABELS[q],
+        label: t(`quarter.${q}`),
         percent: pct,
         readPages,
         totalPages,
@@ -241,7 +247,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
         doneBooks,
       };
     });
-  }, [books]);
+  }, [books, t]);
 
   // Format distribution summary across entire library
   const formatSummary = useMemo(() => {
@@ -252,7 +258,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
     return [
       {
         key: 'paper',
-        label: "Qog'oz kitoblar",
+        label: t('format.paper'),
         count: paper,
         pct: Math.round((paper / total) * 100),
         icon: BookOpen,
@@ -260,7 +266,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
       },
       {
         key: 'audio',
-        label: 'Audio kitoblar',
+        label: t('format.audio'),
         count: audio,
         pct: Math.round((audio / total) * 100),
         icon: Headphones,
@@ -268,14 +274,14 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
       },
       {
         key: 'ebook',
-        label: 'Elektron kitoblar',
+        label: t('format.ebook'),
         count: ebook,
         pct: Math.round((ebook / total) * 100),
         icon: Tablet,
         barClass: 'bg-violet-500',
       },
     ];
-  }, [books]);
+  }, [books, t]);
 
   return (
     <div className="space-y-8">
@@ -288,15 +294,22 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
         <div className="relative flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-widest text-accent">
-              {formatUzbekDate(todayStr)}
+              {formatLocalizedDate(todayStr, lang)}
             </p>
             <h2 className="mt-1 font-serif text-2xl sm:text-3xl font-bold text-primary">
-              Bosh sahifa va mutolaa statistikasi
+              {t('dashboard.heroTitle')}
             </h2>
             <p className="mt-1.5 text-sm text-muted max-w-2xl">
               {todayPages >= dailyGoal
-                ? `Ajoyib natija! Bugungi ${dailyGoal} betlik maqsad bajarildi (${todayPages} bet) va ketma-ketlik ${streakDays} kunga yetdi.`
-                : `Bugungi ${dailyGoal} betlik maqsadgacha yana ${Math.max(0, dailyGoal - todayPages)} bet qoldi. Har kungi kichik qadam katta kutubxonani zabt etadi.`}
+                ? t('dashboard.heroGoalMet', {
+                    goal: dailyGoal,
+                    today: todayPages,
+                    streak: streakDays,
+                  })
+                : t('dashboard.heroGoalRemaining', {
+                    goal: dailyGoal,
+                    remaining: Math.max(0, dailyGoal - todayPages),
+                  })}
             </p>
           </div>
           <button
@@ -304,18 +317,18 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
             onClick={() => onNavigate('reading')}
             className="inline-flex items-center gap-2 self-start lg:self-auto rounded-xl border border-line bg-elevated px-4 py-2.5 text-sm font-semibold text-primary transition hover:border-accent hover:text-accent"
           >
-            Faol kitoblarga o&apos;tish
+            {t('dashboard.goToActiveBooks')}
             <ArrowRight className="h-4 w-4" />
           </button>
         </div>
       </section>
 
       {/* 4 KPI Cards */}
-      <section aria-label="Asosiy ko'rsatkichlar" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <section aria-label={t('dashboard.kpiSectionAria')} className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="rounded-2xl border border-line bg-surface p-5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-muted">
-              Jami o&apos;qilgan kitoblar
+              {t('dashboard.kpiCompletedTitle')}
             </span>
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent/15 text-accent">
               <BookCheck className="h-4 w-4" />
@@ -323,17 +336,23 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
           </div>
           <p className="mt-3 font-serif text-3xl font-bold text-primary tabular-nums">
             <FlashValue value={kpis.completedCount}>{kpis.completedCount}</FlashValue>{' '}
-            <span className="text-base font-sans font-medium text-muted">ta</span>
+            <span className="text-base font-sans font-medium text-muted">
+              {t('dashboard.kpiCompletedUnit')}
+            </span>
           </p>
           <p className="mt-1.5 text-xs text-muted tabular-nums">
-            {kpis.completedPaper} qog&apos;oz · {kpis.completedAudio} audio · {kpis.completedEbook} elektron
+            {t('dashboard.kpiCompletedSub', {
+              paper: kpis.completedPaper,
+              audio: kpis.completedAudio,
+              ebook: kpis.completedEbook,
+            })}
           </p>
         </div>
 
         <div className="rounded-2xl border border-line bg-surface p-5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-muted">
-              Jami o&apos;qilgan betlar
+              {t('dashboard.kpiPagesTitle')}
             </span>
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-secondary/15 text-secondary">
               <FileText className="h-4 w-4" />
@@ -341,19 +360,20 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
           </div>
           <p className="mt-3 font-serif text-3xl font-bold text-primary tabular-nums">
             <FlashValue value={kpis.totalReadPages}>
-              {kpis.totalReadPages.toLocaleString('ru-RU')}
+              {formatNumber(kpis.totalReadPages, lang)}
             </FlashValue>
           </p>
           <p className="mt-1.5 text-xs text-muted tabular-nums">
-            So&apos;nggi 14 kunda:{' '}
-            <FlashValue value={kpis.pagesLast14}>+{kpis.pagesLast14}</FlashValue> bet qayd etilgan
+            {t('dashboard.kpiPagesSubPrefix')}{' '}
+            <FlashValue value={kpis.pagesLast14}>+{kpis.pagesLast14}</FlashValue>{' '}
+            {t('dashboard.kpiPagesSubSuffix')}
           </p>
         </div>
 
         <div className="rounded-2xl border border-line bg-surface p-5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-muted">
-              Kunlik o&apos;rtacha sur&apos;at
+              {t('dashboard.kpiPaceTitle')}
             </span>
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-500">
               <Gauge className="h-4 w-4" />
@@ -361,18 +381,20 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
           </div>
           <p className="mt-3 font-serif text-3xl font-bold text-primary tabular-nums">
             <FlashValue value={kpis.dailyAverage}>{kpis.dailyAverage}</FlashValue>{' '}
-            <span className="text-base font-sans font-medium text-muted">bet/kun</span>
+            <span className="text-base font-sans font-medium text-muted">
+              {t('dashboard.kpiPaceUnit')}
+            </span>
           </p>
           <p className="mt-1.5 text-xs text-muted tabular-nums">
-            Kunlik me&apos;yor: {dailyGoal} bet · Ketma-ketlik:{' '}
-            <FlashValue value={streakDays}>{streakDays}</FlashValue> kun
+            {t('dashboard.kpiPaceGoalPrefix', { goal: dailyGoal })}{' '}
+            <FlashValue value={streakDays}>{streakDays}</FlashValue> {t('dashboard.kpiPaceStreakUnit')}
           </p>
         </div>
 
         <div className="rounded-2xl border border-line bg-surface p-5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-muted">
-              Yillik reja bajarilishi
+              {t('dashboard.kpiYearlyTitle')}
             </span>
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-500/15 text-violet-500">
               <Target className="h-4 w-4" />
@@ -383,9 +405,12 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
           </p>
           <p className="mt-1.5 text-xs text-muted tabular-nums">
             <FlashValue value={kpis.yearlyReadPages}>
-              {kpis.yearlyReadPages.toLocaleString('ru-RU')}
+              {formatNumber(kpis.yearlyReadPages, lang)}
             </FlashValue>{' '}
-            / {kpis.yearlyTotalPages.toLocaleString('ru-RU')} bet ({kpis.yearlyBookCount} ta kitob)
+            {t('dashboard.kpiYearlySubSuffix', {
+              total: formatNumber(kpis.yearlyTotalPages, lang),
+              books: kpis.yearlyBookCount,
+            })}
           </p>
         </div>
       </section>
@@ -396,10 +421,10 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
           <div className="flex items-center justify-between mb-3.5">
             <div>
               <h3 className="font-serif text-xl font-bold text-primary">
-                Hozir o&apos;qilayotgan kitoblar
+                {t('dashboard.activeSectionTitle')}
               </h3>
               <p className="text-xs text-muted">
-                Bugungi o&apos;qilgan betlarni shu yerdan tezda qayd eting
+                {t('dashboard.activeSectionSub')}
               </p>
             </div>
             <button
@@ -407,7 +432,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
               onClick={() => onNavigate('reading')}
               className="text-xs font-semibold text-accent hover:underline inline-flex items-center gap-1"
             >
-              Barchasini ko&apos;rish
+              {t('dashboard.viewAll')}
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
@@ -435,20 +460,20 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
           <div className="flex flex-wrap items-start justify-between gap-2 mb-5">
             <div>
               <h3 className="font-serif text-lg font-bold text-primary">
-                So&apos;nggi 14 kunlik mutolaa sur&apos;ati
+                {t('dashboard.chart14Title')}
               </h3>
               <p className="text-xs text-muted mt-0.5">
-                Har kunlik o&apos;qilgan betlar va {dailyGoal} betlik maqsad chizig&apos;i
+                {t('dashboard.chart14Sub', { goal: dailyGoal })}
               </p>
             </div>
             <div className="flex items-center gap-3 text-[11px] text-muted">
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-2.5 w-2.5 rounded-sm bg-accent" />
-                Maqsad bajarildi
+                {t('dashboard.chartLegendGoalMet')}
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-2.5 w-2.5 rounded-sm bg-secondary" />
-                Me&apos;yordan kam
+                {t('dashboard.chartLegendRead')}
               </span>
             </div>
           </div>
@@ -478,12 +503,12 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
                       <div className="rounded-xl border border-line bg-surface px-3.5 py-2.5 shadow-xl text-xs">
                         <p className="font-semibold text-primary">{item.fullDate}</p>
                         <p className="mt-1 text-accent font-bold tabular-nums">
-                          O&apos;qildi: {item.pages} bet
+                          {t('dashboard.chartTooltipPages')}: {t('common.pages', { count: item.pages })}
                         </p>
                         <p className="mt-0.5 text-[11px] text-muted">
                           {item.metGoal
-                            ? `Kunlik ${dailyGoal} betlik maqsad bajarildi`
-                            : `Maqsadga ${Math.max(0, dailyGoal - item.pages)} bet yetmadi`}
+                            ? t('dashboard.chartLegendGoalMet')
+                            : t('common.pages', { count: Math.max(0, dailyGoal - item.pages) })}
                         </p>
                       </div>
                     );
@@ -495,7 +520,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
                   strokeDasharray="5 5"
                   strokeWidth={1.5}
                   label={{
-                    value: `Me'yor: ${dailyGoal} bet`,
+                    value: t('dashboard.chartGoalLine', { goal: dailyGoal }),
                     position: 'insideTopRight',
                     fill: accentFill,
                     fontSize: 11,
@@ -526,10 +551,10 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div>
               <h3 className="font-serif text-lg font-bold text-primary">
-                Janrlar bo&apos;yicha taqsimot
+                {t('dashboard.genreChartTitle')}
               </h3>
               <p className="text-xs text-muted mt-0.5">
-                Kutubxonangizdagi janrlar ulushi
+                {t('dashboard.genreChartSub')}
               </p>
             </div>
             <div className="inline-flex rounded-lg border border-line bg-elevated p-0.5 text-[11px]">
@@ -540,7 +565,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
                   genreScope === 'all' ? 'bg-surface text-accent shadow-sm' : 'text-muted'
                 }`}
               >
-                Barchasi
+                {t('common.all')}
               </button>
               <button
                 type="button"
@@ -549,7 +574,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
                   genreScope === 'completed' ? 'bg-surface text-accent shadow-sm' : 'text-muted'
                 }`}
               >
-                O&apos;qilganlar
+                {t('status.short.completed')}
               </button>
             </div>
           </div>
@@ -583,10 +608,10 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
                       <div className="rounded-xl border border-line bg-surface px-3.5 py-2.5 shadow-xl text-xs">
                         <p className="font-semibold text-primary">{item.name}</p>
                         <p className="mt-1 text-accent font-bold tabular-nums">
-                          {item.value} ta kitob ({item.share}%)
+                          {t('common.booksCount', { count: item.value })} ({item.share}%)
                         </p>
                         <p className="text-[11px] text-muted tabular-nums">
-                          Jami: {item.pages.toLocaleString('ru-RU')} bet
+                          {t('common.pages', { count: formatNumber(item.pages, lang) })}
                         </p>
                       </div>
                     );
@@ -623,10 +648,10 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <div>
               <h3 className="font-serif text-lg font-bold text-primary">
-                Choraklar bo&apos;yicha yillik reja bajarilishi (1–4-choraklar)
+                {t('dashboard.quarterlyTitle')}
               </h3>
               <p className="text-xs text-muted mt-0.5">
-                Har bir chorakdagi kitoblar bo&apos;yicha o&apos;qilgan betlar ulushi (%)
+                {t('dashboard.quarterlySub')}
               </p>
             </div>
             <button
@@ -634,7 +659,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
               onClick={() => onNavigate('want_to_read')}
               className="text-xs font-semibold text-accent hover:underline inline-flex items-center gap-1"
             >
-              Rejani ochish
+              {t('nav.plan')}
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
@@ -672,10 +697,10 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
                       <div className="rounded-xl border border-line bg-surface px-3.5 py-2.5 shadow-xl text-xs">
                         <p className="font-semibold text-primary">{item.label}</p>
                         <p className="mt-1 text-accent font-bold tabular-nums">
-                          Bajarildi: {item.percent}% ({item.readPages} / {item.totalPages} bet)
+                          {item.percent}% ({t('dashboard.quarterlyPagesMeta', { read: item.readPages, total: item.totalPages })})
                         </p>
                         <p className="text-[11px] text-muted tabular-nums">
-                          Kitoblar: {item.bookCount} ta ({item.doneBooks} tasi tugatilgan)
+                          {t('dashboard.quarterlyBooksBadge', { done: item.doneBooks, total: item.bookCount })}
                         </p>
                       </div>
                     );
@@ -709,21 +734,21 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
                   <span className="text-accent">{q.percent}%</span>
                 </div>
                 <p className="mt-1 text-[11px] text-muted">
-                  {q.readPages} / {q.totalPages} bet
+                  {t('dashboard.quarterlyPagesMeta', { read: q.readPages, total: q.totalPages })}
                 </p>
               </div>
             ))}
           </div>
         </div>
 
-        {/* Format Comparison (Qog'oz vs Audio vs Elektron) */}
+        {/* Format Comparison */}
         <div className="lg:col-span-4 rounded-2xl border border-line bg-surface p-5 sm:p-6 flex flex-col justify-between">
           <div>
             <h3 className="font-serif text-lg font-bold text-primary">
-              Formatlar nisbati
+              {t('dashboard.formatChartTitle')}
             </h3>
             <p className="text-xs text-muted mt-0.5">
-              Qog&apos;oz, audio va elektron kitoblar muvozanati
+              {t('dashboard.formatChartSub')}
             </p>
 
             <div className="mt-6 space-y-5">
@@ -737,7 +762,8 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
                         {item.label}
                       </span>
                       <span className="font-bold text-primary tabular-nums">
-                        {item.count} ta <span className="text-xs font-normal text-muted">({item.pct}%)</span>
+                        {t('dashboard.genreBooksUnit', { count: item.count })}{' '}
+                        <span className="text-xs font-normal text-muted">({item.pct}%)</span>
                       </span>
                     </div>
                     <div className="h-2.5 w-full overflow-hidden rounded-full bg-elevated">
@@ -753,9 +779,8 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
           </div>
 
           <div className="mt-6 rounded-xl border border-line bg-elevated/70 p-3.5 text-xs text-muted leading-relaxed">
-            <strong className="text-primary">Eslatma:</strong> Audio shaklda tinglangan muhim
-            asarlarni <span className="text-accent font-medium">Qog&apos;ozda qayta o&apos;qish</span>{' '}
-            belgisi bilan belgilab, keyinchalik bosma nashrda chuqurroq o&apos;rganishingiz mumkin.
+            <strong className="text-primary">{t('dashboard.formatNoteLabel')}</strong>{' '}
+            {t('dashboard.formatNoteText')}
           </div>
         </div>
       </section>

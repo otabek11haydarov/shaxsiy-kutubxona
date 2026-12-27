@@ -10,24 +10,17 @@ import {
 } from 'lucide-react';
 import {
   Book,
-  QUARTER_LABELS,
   QUARTER_ORDER,
   Quarter,
 } from '../types/book';
 import { useLibraryStore } from '../hooks/useLibraryStore';
+import { formatNumber, translateGenre, useI18n } from '../i18n/I18nContext';
 import { BookCoverArt, FormatBadge, TrackBadge } from '../components/BookCard';
 
 interface PlanShelfProps {
   onSelectBook: (book: Book) => void;
   onOpenAddBook: () => void;
 }
-
-const QUARTER_DESCRIPTIONS: Record<Quarter, string> = {
-  Q1: 'Yil boshi — kuchli sur’at va asosiy poydevor kitoblari',
-  Q2: 'Bahorgi mutolaa — jahon adabiyoti va geosiyosat muvozanati',
-  Q3: 'Yozgi reja — tarix, falsafa va ilmiy-fantastika',
-  Q4: 'Yil yakuni — yirik mumtoz va fundamental asarlar',
-};
 
 export const PlanShelf: React.FC<PlanShelfProps> = ({
   onSelectBook,
@@ -40,6 +33,7 @@ export const PlanShelf: React.FC<PlanShelfProps> = ({
     reorderPlanBook,
     changeBookQuarter,
   } = useLibraryStore();
+  const { lang, t } = useI18n();
 
   const [selectedQuarter, setSelectedQuarter] = useState<'ALL' | Quarter>('ALL');
 
@@ -67,27 +61,29 @@ export const PlanShelf: React.FC<PlanShelfProps> = ({
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-semibold uppercase tracking-widest text-accent">
-            1 yillik mutolaa xaritasi (B varianti)
+            {t('plan.kicker')}
           </p>
           <h2 className="mt-1 font-serif text-2xl sm:text-3xl font-bold text-primary">
-            O&apos;qimoqchi bo&apos;lganlarim
+            {t('plan.title')}
           </h2>
           <p className="mt-1 text-sm text-muted">
-            Choraklar kesimida tartiblangan yillik reja — ustuvorlikni o&apos;zgartiring yoki bir
-            bosishda mutolaani boshlang.
+            {t('plan.subtitle')}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
           <div className="rounded-xl border border-line bg-surface px-4 py-2 text-xs tabular-nums">
-            <span className="text-muted">Rejada: </span>
-            <strong className="text-primary">{totalPlanSummary.count} ta kitob</strong>
-            <span className="mx-2 text-line">|</span>
-            <strong className="text-accent">
-              {totalPlanSummary.totalPages.toLocaleString('ru-RU')} bet
+            <strong className="text-primary">
+              {t('common.booksCount', { count: totalPlanSummary.count })}
             </strong>
             <span className="mx-2 text-line">|</span>
-            <span className="text-muted">~{totalPlanSummary.totalDays} kun</span>
+            <strong className="text-accent">
+              {t('common.pages', { count: formatNumber(totalPlanSummary.totalPages, lang) })}
+            </strong>
+            <span className="mx-2 text-line">|</span>
+            <span className="text-muted">
+              {t('card.estDays', { days: totalPlanSummary.totalDays })}
+            </span>
           </div>
         </div>
       </div>
@@ -103,7 +99,7 @@ export const PlanShelf: React.FC<PlanShelfProps> = ({
               : 'border-line bg-surface text-muted hover:text-primary'
           }`}
         >
-          Barcha choraklar ({plannedBooks.length})
+          {t('plan.allQuartersTab')} ({plannedBooks.length})
         </button>
         {QUARTER_ORDER.map((q) => {
           const count = plannedBooks.filter((b) => b.quarter === q).length;
@@ -118,7 +114,7 @@ export const PlanShelf: React.FC<PlanShelfProps> = ({
                   : 'border-line bg-surface text-muted hover:text-primary'
               }`}
             >
-              {QUARTER_LABELS[q]} ({count})
+              {t(`quarter.${q}`)} ({count})
             </button>
           );
         })}
@@ -132,9 +128,7 @@ export const PlanShelf: React.FC<PlanShelfProps> = ({
             .sort((a, b) => (a.priorityOrder ?? 999) - (b.priorityOrder ?? 999));
 
           const qAllTagged = books.filter((b) => b.quarter === quarter);
-          const qActiveOrDoneCount = qAllTagged.filter(
-            (b) => b.status === 'reading' || b.status === 'completed'
-          ).length;
+          const qDoneCount = qAllTagged.filter((b) => b.status === 'completed').length;
 
           const qPlannedPages = qPlanned.reduce((sum, b) => sum + b.totalPages, 0);
           const qEstimatedDays =
@@ -160,24 +154,29 @@ export const PlanShelf: React.FC<PlanShelfProps> = ({
                     <div className="flex items-center gap-2.5">
                       <span className="inline-flex items-center gap-1 rounded-lg bg-accent/15 px-2.5 py-1 text-xs font-bold text-accent">
                         <CalendarRange className="h-3.5 w-3.5" />
-                        {QUARTER_LABELS[quarter]}
+                        {t(`quarter.full.${quarter}`)}
                       </span>
                       <span className="text-xs font-medium text-muted tabular-nums">
-                        {qPlanned.length} ta navbatda
-                        {qActiveOrDoneCount > 0 && ` · ${qActiveOrDoneCount} tasi jarayonda/tugatilgan`}
+                        {t('dashboard.quarterlyBooksBadge', {
+                          done: qDoneCount,
+                          total: qAllTagged.length,
+                        })}
                       </span>
                     </div>
-                    <p className="mt-1 text-xs text-muted">{QUARTER_DESCRIPTIONS[quarter]}</p>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-4 text-xs tabular-nums">
                     <div className="flex items-center gap-1.5 text-primary font-semibold">
                       <BookOpen className="h-3.5 w-3.5 text-accent" />
-                      <span>{qPlannedPages.toLocaleString('ru-RU')} bet</span>
+                      <span>
+                        {t('common.pages', { count: formatNumber(qPlannedPages, lang) })}
+                      </span>
                     </div>
                     <div className="flex items-center gap-1.5 text-muted">
                       <Clock className="h-3.5 w-3.5 text-secondary" />
-                      <span>~{qEstimatedDays} kun ({dailyGoal} bet/kun)</span>
+                      <span>
+                        {t('drawer.estDaysValue', { days: qEstimatedDays, goal: dailyGoal })}
+                      </span>
                     </div>
                     <div className="flex items-center gap-2">
                       <div className="h-2 w-20 overflow-hidden rounded-full bg-surface border border-line">
@@ -209,8 +208,8 @@ export const PlanShelf: React.FC<PlanShelfProps> = ({
                               type="button"
                               onClick={() => reorderPlanBook(book.id, 'up')}
                               disabled={idx === 0}
-                              aria-label={`${book.title} ustuvorligini yuqoriga ko'tarish`}
-                              title="Yuqoriga ko'tarish"
+                              aria-label={t('plan.moveUpTitle')}
+                              title={t('plan.moveUpTitle')}
                               className="rounded-md p-1 text-muted transition hover:bg-elevated hover:text-accent disabled:opacity-25 disabled:cursor-not-allowed"
                             >
                               <ArrowUp className="h-3.5 w-3.5" />
@@ -222,8 +221,8 @@ export const PlanShelf: React.FC<PlanShelfProps> = ({
                               type="button"
                               onClick={() => reorderPlanBook(book.id, 'down')}
                               disabled={idx === qPlanned.length - 1}
-                              aria-label={`${book.title} ustuvorligini pastga tushirish`}
-                              title="Pastga tushirish"
+                              aria-label={t('plan.moveDownTitle')}
+                              title={t('plan.moveDownTitle')}
                               className="rounded-md p-1 text-muted transition hover:bg-elevated hover:text-accent disabled:opacity-25 disabled:cursor-not-allowed"
                             >
                               <ArrowDown className="h-3.5 w-3.5" />
@@ -248,14 +247,14 @@ export const PlanShelf: React.FC<PlanShelfProps> = ({
                                 {book.title}
                               </h3>
                               <p className="text-xs text-muted truncate mt-0.5">
-                                {book.author} · {book.genre}
+                                {book.author} · {translateGenre(book.genre, lang, book.genreEn)}
                               </p>
                             </button>
                             <div className="mt-2 flex flex-wrap items-center gap-1.5">
                               <FormatBadge format={book.format} compact />
                               {book.track && <TrackBadge track={book.track} />}
                               <span className="text-xs font-medium text-muted tabular-nums ml-1">
-                                {book.totalPages} bet (~{estDays} kun)
+                                {t('reserve.estDays', { pages: book.totalPages, days: estDays })}
                               </span>
                             </div>
                           </div>
@@ -264,7 +263,7 @@ export const PlanShelf: React.FC<PlanShelfProps> = ({
                         {/* Actions: Move Quarter & Start Reading */}
                         <div className="flex flex-wrap items-center gap-2 shrink-0 pl-10 sm:pl-0">
                           <select
-                            aria-label={`${book.title} uchun chorakni o'zgartirish`}
+                            aria-label={t('plan.moveQuarterAria')}
                             value={book.quarter ?? 'Q1'}
                             onChange={(e) =>
                               changeBookQuarter(book.id, e.target.value as Quarter)
@@ -273,7 +272,7 @@ export const PlanShelf: React.FC<PlanShelfProps> = ({
                           >
                             {QUARTER_ORDER.map((qOption) => (
                               <option key={qOption} value={qOption}>
-                                {QUARTER_LABELS[qOption]}
+                                {t(`quarter.${qOption}`)}
                               </option>
                             ))}
                           </select>
@@ -284,7 +283,7 @@ export const PlanShelf: React.FC<PlanShelfProps> = ({
                             className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-xs font-semibold text-stone-950 shadow-sm transition hover:bg-accentHover"
                           >
                             <Play className="h-3.5 w-3.5 fill-current" />
-                            O&apos;qishni boshlash
+                            {t('card.startBtn')}
                           </button>
                         </div>
                       </li>
@@ -294,7 +293,7 @@ export const PlanShelf: React.FC<PlanShelfProps> = ({
               ) : (
                 <div className="px-5 py-8 text-center">
                   <p className="text-sm text-muted">
-                    {QUARTER_LABELS[quarter]} uchun navbatda turgan kitob qolmadi.
+                    {t('plan.emptyTitle')}
                   </p>
                   <button
                     type="button"
@@ -302,7 +301,7 @@ export const PlanShelf: React.FC<PlanShelfProps> = ({
                     className="mt-3 inline-flex items-center gap-1.5 rounded-xl border border-line bg-elevated px-3.5 py-2 text-xs font-semibold text-primary hover:border-accent hover:text-accent"
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    Kitob qo&apos;shish
+                    {t('plan.addPlanBtn')}
                   </button>
                 </div>
               )}

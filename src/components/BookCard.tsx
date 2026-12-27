@@ -15,13 +15,14 @@ import {
   Book,
   BookFormat,
   BookTrack,
-  FORMAT_LABELS,
-  QUARTER_LABELS,
-  TRACK_LABELS,
   addDaysToDateString,
-  formatUzbekShortDate,
   getLocalDateString,
 } from '../types/book';
+import {
+  formatLocalizedShortDate,
+  translateGenre,
+  useI18n,
+} from '../i18n/I18nContext';
 
 interface CoverPalette {
   gradient: string;
@@ -156,7 +157,7 @@ export function getGenreCoverPalette(genre: string, title = ''): CoverPalette {
 }
 
 interface BookCoverArtProps {
-  book: Pick<Book, 'title' | 'author' | 'genre' | 'coverUrl'>;
+  book: Pick<Book, 'title' | 'author' | 'genre' | 'genreEn' | 'coverUrl'>;
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'grid';
   showBottomScrim?: boolean;
   className?: string;
@@ -168,6 +169,7 @@ export const BookCoverArt: React.FC<BookCoverArtProps> = ({
   showBottomScrim = false,
   className = '',
 }) => {
+  const { lang } = useI18n();
   const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
@@ -241,7 +243,7 @@ export const BookCoverArt: React.FC<BookCoverArtProps> = ({
                 size === 'sm' ? 'text-[7px]' : size === 'grid' ? 'text-[10px]' : 'text-[8px]'
               }`}
             >
-              {book.genre}
+              {translateGenre(book.genre, lang, book.genreEn)}
             </span>
           </div>
 
@@ -287,6 +289,7 @@ export const FormatBadge: React.FC<{ format: BookFormat; compact?: boolean }> = 
   format,
   compact = false,
 }) => {
+  const { t } = useI18n();
   const styles: Record<BookFormat, string> = {
     paper: 'bg-amber-500/12 text-amber-600 dark:text-amber-300 border-amber-500/25',
     audio: 'bg-sky-500/12 text-sky-600 dark:text-sky-300 border-sky-500/25',
@@ -302,12 +305,13 @@ export const FormatBadge: React.FC<{ format: BookFormat; compact?: boolean }> = 
       }`}
     >
       <Icon className="h-3 w-3 shrink-0" />
-      <span>{FORMAT_LABELS[format]}</span>
+      <span>{t(`format.${format}`)}</span>
     </span>
   );
 };
 
 export const TrackBadge: React.FC<{ track: BookTrack }> = ({ track }) => {
+  const { t } = useI18n();
   const isMain = track === 'main';
   return (
     <span
@@ -317,7 +321,7 @@ export const TrackBadge: React.FC<{ track: BookTrack }> = ({ track }) => {
           : 'bg-secondary/15 text-secondary border-secondary/30'
       }`}
     >
-      {TRACK_LABELS[track]}
+      {t(`track.${track}`)}
     </span>
   );
 };
@@ -341,6 +345,9 @@ export const BookCard: React.FC<BookCardProps> = ({
   onOpenComplete,
   onSelectBook,
 }) => {
+  const { lang, t } = useI18n();
+  const displayGenre = translateGenre(book.genre, lang, book.genreEn);
+
   if (variant === 'completed') {
     return (
       <article
@@ -364,18 +371,18 @@ export const BookCard: React.FC<BookCardProps> = ({
           />
           {book.rereadOnPaper && (
             <span
-              title="Qog'ozda qayta o'qish belgilangan"
+              title={t('reserve.rereadHint')}
               className="absolute bottom-2.5 right-2.5 z-20 inline-flex items-center gap-1 rounded-full bg-amber-500/95 px-2.5 py-0.5 text-[10px] font-semibold text-stone-950 shadow-md"
             >
               <RotateCcw className="h-2.5 w-2.5" />
-              Qayta o&apos;qish
+              {t('common.rereadBadge')}
             </span>
           )}
         </div>
 
         <div className="mt-3.5 flex flex-1 flex-col">
           <span className="text-[10px] font-semibold uppercase tracking-wider text-accent/90 truncate">
-            {book.genre}
+            {displayGenre}
           </span>
           <h3 className="mt-0.5 font-serif text-base font-bold text-primary line-clamp-1 group-hover:text-accent transition-colors">
             {book.title}
@@ -383,7 +390,7 @@ export const BookCard: React.FC<BookCardProps> = ({
           <p className="mt-0.5 text-xs text-muted truncate">{book.author}</p>
 
           <div className="mt-2.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-0.5" aria-label={`Baho: ${book.rating ?? 0} yulduz`}>
+            <div className="flex items-center gap-0.5" aria-label={`${t('drawer.ratingLabel')}: ${book.rating ?? 0}/5`}>
               {[1, 2, 3, 4, 5].map((star) => (
                 <Star
                   key={star}
@@ -399,16 +406,15 @@ export const BookCard: React.FC<BookCardProps> = ({
           </div>
 
           <div className="mt-3 pt-2.5 border-t border-line flex items-center justify-between text-[11px] text-muted tabular-nums">
-            <span>{book.totalPages} bet</span>
+            <span>{t('common.pages', { count: book.totalPages })}</span>
             <div className="flex items-center gap-2.5">
               {book.notes.trim().length > 0 && (
-                <span className="inline-flex items-center gap-1" title="Shaxsiy qayd mavjud">
+                <span className="inline-flex items-center gap-1" title={t('drawer.notesLabel')}>
                   <StickyNote className="h-3 w-3 text-accent" />
-                  Qayd
                 </span>
               )}
               {book.quotes.length > 0 && (
-                <span className="inline-flex items-center gap-1" title="Saqlangan iqtiboslar">
+                <span className="inline-flex items-center gap-1" title={t('card.quotesCount', { count: book.quotes.length })}>
                   <MessageSquareQuote className="h-3 w-3 text-secondary" />
                   {book.quotes.length}
                 </span>
@@ -425,7 +431,7 @@ export const BookCard: React.FC<BookCardProps> = ({
   const remainingPages = Math.max(0, book.totalPages - book.currentPage);
   const daysLeft = remainingPages > 0 ? Math.ceil(remainingPages / Math.max(1, dailyGoal)) : 0;
   const estimatedFinishDate =
-    daysLeft > 0 ? formatUzbekShortDate(addDaysToDateString(getLocalDateString(), daysLeft)) : null;
+    daysLeft > 0 ? formatLocalizedShortDate(addDaysToDateString(getLocalDateString(), daysLeft), lang) : null;
 
   return (
     <article className="group rounded-2xl border border-line bg-surface p-4 sm:p-5 transition-all duration-200 hover:border-accent/40 hover:shadow-editorial">
@@ -434,7 +440,7 @@ export const BookCard: React.FC<BookCardProps> = ({
           type="button"
           onClick={() => onSelectBook(book)}
           className="text-left self-start focus:outline-none focus:ring-2 focus:ring-accent rounded-lg"
-          aria-label={`${book.title} tafsilotlarini ochish`}
+          aria-label={book.title}
         >
           <BookCoverArt
             book={book}
@@ -449,17 +455,17 @@ export const BookCard: React.FC<BookCardProps> = ({
               <FormatBadge format={book.format} compact />
               {book.track && <TrackBadge track={book.track} />}
               <span className="inline-flex items-center rounded-full border border-line bg-elevated px-2.5 py-0.5 text-[11px] font-medium text-muted">
-                {book.genre}
+                {displayGenre}
               </span>
               {book.quarter && (
                 <span className="inline-flex items-center rounded-full border border-line bg-elevated px-2 py-0.5 text-[11px] font-medium text-muted">
-                  {QUARTER_LABELS[book.quarter]}
+                  {t(`quarter.${book.quarter}`)}
                 </span>
               )}
               {book.rereadOnPaper && (
                 <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-500 dark:text-amber-300">
                   <RotateCcw className="h-2.5 w-2.5" />
-                  Qayta o&apos;qish
+                  {t('common.rereadBadge')}
                 </span>
               )}
             </div>
@@ -482,17 +488,17 @@ export const BookCard: React.FC<BookCardProps> = ({
               <div className="flex items-baseline gap-2 tabular-nums">
                 <span className="font-bold text-accent text-base">{percentage}%</span>
                 <span className="text-muted">
-                  ({book.currentPage} / {book.totalPages} bet)
+                  {t('card.pageFraction', { current: book.currentPage, total: book.totalPages })}
                 </span>
               </div>
               <div className="inline-flex items-center gap-1.5 text-xs text-muted tabular-nums">
                 <Clock className="h-3.5 w-3.5 text-accent/80" />
                 {daysLeft > 0 ? (
                   <span>
-                    ~{daysLeft} kun qoldi ({estimatedFinishDate})
+                    {t('card.etaLeft', { days: daysLeft, date: estimatedFinishDate ?? '' })}
                   </span>
                 ) : (
-                  <span className="text-emerald-500 font-medium">Yakunlashga tayyor!</span>
+                  <span className="text-emerald-500 font-medium">{t('card.readyToFinish')}</span>
                 )}
               </div>
             </div>
@@ -516,7 +522,7 @@ export const BookCard: React.FC<BookCardProps> = ({
                   className="inline-flex items-center gap-1 rounded-xl border border-line bg-elevated px-3 py-2 text-xs sm:text-sm font-semibold text-primary transition hover:border-accent/60 hover:text-accent disabled:opacity-40 disabled:cursor-not-allowed tabular-nums"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  10 bet
+                  {t('card.plusPages', { count: 10 })}
                 </button>
                 <button
                   type="button"
@@ -525,7 +531,7 @@ export const BookCard: React.FC<BookCardProps> = ({
                   className="inline-flex items-center gap-1 rounded-xl bg-accent px-3.5 py-2 text-xs sm:text-sm font-semibold text-stone-950 dark:text-stone-950 shadow-sm transition hover:bg-accentHover disabled:opacity-40 disabled:cursor-not-allowed tabular-nums"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  20 bet
+                  {t('card.plusPages', { count: 20 })}
                 </button>
               </>
             )}
@@ -536,7 +542,7 @@ export const BookCard: React.FC<BookCardProps> = ({
                 onClick={() => onOpenCustomLog(book)}
                 className="inline-flex items-center rounded-xl border border-line bg-elevated px-3 py-2 text-xs sm:text-sm font-medium text-primary transition hover:border-accent/50 hover:text-accent"
               >
-                Boshqa...
+                {t('card.customPagesBtn')}
               </button>
             )}
 
@@ -547,7 +553,7 @@ export const BookCard: React.FC<BookCardProps> = ({
                 className="ml-auto inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs sm:text-sm font-semibold text-emerald-600 dark:text-emerald-400 transition hover:bg-emerald-500/20"
               >
                 <CheckCircle2 className="h-4 w-4" />
-                Tugatdim
+                {t('card.completeBtn')}
               </button>
             )}
           </div>

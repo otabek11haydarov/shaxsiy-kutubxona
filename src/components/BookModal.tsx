@@ -15,18 +15,14 @@ import {
   BookFormat,
   BookStatus,
   BookTrack,
-  FORMAT_LABELS,
   GENRE_OPTIONS,
   NewBookInput,
-  QUARTER_LABELS,
   QUARTER_ORDER,
   Quarter,
-  RESERVE_LABELS,
   ReserveCategory,
-  STATUS_LABELS,
-  TRACK_LABELS,
   getLocalDateString,
 } from '../types/book';
+import { translateGenre, useI18n } from '../i18n/I18nContext';
 import {
   CatalogBookMatch,
   CatalogSearchResponse,
@@ -47,6 +43,10 @@ interface BookModalProps {
 }
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5MB
+const FORMAT_KEYS: BookFormat[] = ['paper', 'audio', 'ebook'];
+const STATUS_KEYS: BookStatus[] = ['reading', 'want_to_read', 'completed', 'reserve'];
+const TRACK_KEYS: BookTrack[] = ['main', 'parallel'];
+const RESERVE_KEYS: ReserveCategory[] = ['year2', 'paper_reread', 'free_time', 'parallel'];
 
 export const BookModal: React.FC<BookModalProps> = ({
   isOpen,
@@ -57,6 +57,7 @@ export const BookModal: React.FC<BookModalProps> = ({
   onSaveNew,
   onSaveEdit,
 }) => {
+  const { lang, t } = useI18n();
   const [title, setTitle] = useState('');
   const [author, setAuthor] = useState('');
   const [genre, setGenre] = useState(GENRE_OPTIONS[0]);
@@ -230,11 +231,11 @@ export const BookModal: React.FC<BookModalProps> = ({
     if (!file) return;
 
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      setError('Faqat JPEG, PNG yoki WebP formatidagi rasmlarni yuklash mumkin.');
+      setError(t('modal.errImageType'));
       return;
     }
     if (file.size > MAX_UPLOAD_BYTES) {
-      setError('Muqova rasmi 5 MB dan katta bo‘lmasligi kerak.');
+      setError(t('modal.errImageSize'));
       return;
     }
 
@@ -256,19 +257,19 @@ export const BookModal: React.FC<BookModalProps> = ({
     const parsedCurrent = Math.round(Number(currentPage) || 0);
 
     if (!cleanedTitle) {
-      setError("Iltimos, kitob nomini kiriting.");
+      setError(t('modal.errTitleRequired'));
       return;
     }
     if (!cleanedAuthor) {
-      setError("Iltimos, muallif ismini kiriting.");
+      setError(t('modal.errAuthorRequired'));
       return;
     }
     if (Number.isNaN(parsedTotal) || parsedTotal < 1 || parsedTotal > 10000) {
-      setError("Jami betlar soni 1 dan 10 000 gacha bo'lishi kerak.");
+      setError(t('modal.errPagesRange'));
       return;
     }
     if (status === 'reading' && (parsedCurrent < 0 || parsedCurrent > parsedTotal)) {
-      setError(`Hozirgi bet 0 dan ${parsedTotal} gacha bo'lishi kerak.`);
+      setError(t('modal.errCurrentPageRange', { total: parsedTotal }));
       return;
     }
 
@@ -324,7 +325,7 @@ export const BookModal: React.FC<BookModalProps> = ({
         setError(
           apiRes.kind === 'error'
             ? apiRes.message
-            : "Server bilan bog'lanib bo'lmadi. Backend ishlayotganligini tekshiring."
+            : t('modal.errBackendUnreachable')
         );
         return;
       }
@@ -419,17 +420,17 @@ export const BookModal: React.FC<BookModalProps> = ({
             </div>
             <div>
               <h2 id="book-modal-title" className="font-serif text-xl font-bold text-primary">
-                {editingBook ? "Kitobni tahrirlash" : "Yangi kitob qo'shish"}
+                {editingBook ? t('modal.editTitle') : t('modal.addTitle')}
               </h2>
               <p className="text-xs text-muted">
-                Shaxsiy kutubxonangizga yangi asar kiriting
+                {t('modal.subtitle')}
               </p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Oynani yopish"
+            aria-label={t('modal.closeAria')}
             className="rounded-lg p-2 text-muted transition hover:bg-elevated hover:text-primary"
           >
             <X className="h-5 w-5" />
@@ -455,12 +456,12 @@ export const BookModal: React.FC<BookModalProps> = ({
                   className="text-xs font-semibold uppercase tracking-wide text-accent flex items-center gap-1.5"
                 >
                   <Globe className="h-3.5 w-3.5" />
-                  Global katalog va Google Books qidiruvi
+                  {t('modal.catalogLabel')}
                 </label>
                 {selectedCatalogBook && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-500">
                     <CheckCircle2 className="h-3 w-3" />
-                    Katalogdan tanlandi
+                    {t('modal.catalogSelected')}
                   </span>
                 )}
                 {selectedExternal && !selectedCatalogBook && (
@@ -478,7 +479,7 @@ export const BookModal: React.FC<BookModalProps> = ({
                   type="text"
                   value={catalogQuery}
                   onChange={(e) => setCatalogQuery(e.target.value)}
-                  placeholder="Katalogdan tez qidirish (masalan: O'tkan kunlar, Atomic Habits)..."
+                  placeholder={t('modal.catalogPlaceholder')}
                   className="w-full rounded-xl border border-line bg-surface pl-9 pr-9 py-2 text-sm text-primary placeholder:text-muted/60 focus:border-accent focus:outline-none"
                 />
                 {searchLoading && (
@@ -491,7 +492,7 @@ export const BookModal: React.FC<BookModalProps> = ({
                   {searchResults.local_matches.length > 0 && (
                     <div className="p-2">
                       <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted">
-                        Global katalogdagi kitoblar
+                        {t('modal.catalogLocalHeading')}
                       </p>
                       {searchResults.local_matches.map((match) => (
                         <button
@@ -514,13 +515,15 @@ export const BookModal: React.FC<BookModalProps> = ({
                               {match.title}
                             </p>
                             <p className="text-xs text-muted truncate">
-                              {match.authors.map((a) => a.name).join(', ') || "Noma'lum muallif"}
-                              {match.default_pages ? ` · ${match.default_pages} bet` : ''}
+                              {match.authors.map((a) => a.name).join(', ') || t('common.unknownAuthor')}
+                              {match.default_pages
+                                ? ` · ${t('common.pages', { count: match.default_pages })}`
+                                : ''}
                             </p>
                           </div>
                           {match.verification_status === 'verified' && (
                             <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-500 shrink-0">
-                              Tasdiqlangan
+                              {t('verify.verified')}
                             </span>
                           )}
                         </button>
@@ -531,7 +534,7 @@ export const BookModal: React.FC<BookModalProps> = ({
                   {searchResults.external_candidates.length > 0 && (
                     <div className="p-2">
                       <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted">
-                        Tashqi manbalar (Google Books / Open Library)
+                        {t('modal.catalogExternalHeading')}
                       </p>
                       {searchResults.external_candidates.map((cand, idx) => (
                         <button
@@ -554,8 +557,8 @@ export const BookModal: React.FC<BookModalProps> = ({
                               {cand.title}
                             </p>
                             <p className="text-xs text-muted truncate">
-                              {cand.authors.join(', ') || "Noma'lum muallif"}
-                              {cand.pages ? ` · ${cand.pages} bet` : ''}
+                              {cand.authors.join(', ') || t('common.unknownAuthor')}
+                              {cand.pages ? ` · ${t('common.pages', { count: cand.pages })}` : ''}
                             </p>
                           </div>
                           <span className="rounded-full bg-secondary/15 px-2 py-0.5 text-[10px] font-semibold text-secondary shrink-0">
@@ -580,8 +583,7 @@ export const BookModal: React.FC<BookModalProps> = ({
                     {duplicateConflict.message}
                   </p>
                   <p className="text-xs text-muted mt-0.5">
-                    Katalogda o&apos;xshash kitob mavjud. Dublikat yaratmaslik uchun mavjud kitobni
-                    tanlashingiz mumkin.
+                    {t('modal.duplicateHint')}
                   </p>
                 </div>
               </div>
@@ -595,7 +597,9 @@ export const BookModal: React.FC<BookModalProps> = ({
                       <p className="text-sm font-semibold text-primary truncate">{dup.title}</p>
                       <p className="text-xs text-muted truncate">
                         {dup.authors.map((a) => a.name).join(', ')}
-                        {dup.default_pages ? ` · ${dup.default_pages} bet` : ''}
+                        {dup.default_pages
+                          ? ` · ${t('common.pages', { count: dup.default_pages })}`
+                          : ''}
                       </p>
                     </div>
                     <button
@@ -603,7 +607,7 @@ export const BookModal: React.FC<BookModalProps> = ({
                       onClick={() => applyCatalogMatch(dup)}
                       className="rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-stone-950 shrink-0 hover:bg-accentHover"
                     >
-                      Shu kitobni tanlash
+                      {t('modal.pickThisBook')}
                     </button>
                   </div>
                 ))}
@@ -614,7 +618,7 @@ export const BookModal: React.FC<BookModalProps> = ({
                   onClick={() => void finalizeAndSave(true)}
                   className="text-xs font-semibold text-accent hover:underline"
                 >
-                  Baribir yangi sifatida qo&apos;shish
+                  {t('modal.addAnyway')}
                 </button>
               </div>
             </div>
@@ -623,7 +627,7 @@ export const BookModal: React.FC<BookModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="sm:col-span-2">
               <label htmlFor="book-title" className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5">
-                Kitob nomi *
+                {t('modal.fieldTitle')}
               </label>
               <input
                 id="book-title"
@@ -633,7 +637,7 @@ export const BookModal: React.FC<BookModalProps> = ({
                   setTitle(e.target.value);
                   setDuplicateConflict(null);
                 }}
-                placeholder="Masalan: Kichkina shahzoda"
+                placeholder={t('modal.fieldTitlePlaceholder')}
                 className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary placeholder:text-muted/60 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
                 autoFocus
               />
@@ -641,21 +645,21 @@ export const BookModal: React.FC<BookModalProps> = ({
 
             <div>
               <label htmlFor="book-author" className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5">
-                Muallif *
+                {t('modal.fieldAuthor')}
               </label>
               <input
                 id="book-author"
                 type="text"
                 value={author}
                 onChange={(e) => setAuthor(e.target.value)}
-                placeholder="Masalan: Antuan de Sent-Ekzyuperi"
+                placeholder={t('modal.fieldAuthorPlaceholder')}
                 className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary placeholder:text-muted/60 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
               />
             </div>
 
             <div>
               <label htmlFor="book-pages" className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5">
-                Jami betlar soni *
+                {t('modal.fieldPages')}
               </label>
               <input
                 id="book-pages"
@@ -670,7 +674,7 @@ export const BookModal: React.FC<BookModalProps> = ({
 
             <div>
               <label htmlFor="book-genre" className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5">
-                Janr
+                {t('modal.fieldGenre')}
               </label>
               <select
                 id="book-genre"
@@ -680,7 +684,7 @@ export const BookModal: React.FC<BookModalProps> = ({
               >
                 {GENRE_OPTIONS.map((g) => (
                   <option key={g} value={g}>
-                    {g}
+                    {translateGenre(g, lang)}
                   </option>
                 ))}
               </select>
@@ -688,7 +692,7 @@ export const BookModal: React.FC<BookModalProps> = ({
 
             <div>
               <label htmlFor="book-format" className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5">
-                Format
+                {t('modal.fieldFormat')}
               </label>
               <select
                 id="book-format"
@@ -696,9 +700,9 @@ export const BookModal: React.FC<BookModalProps> = ({
                 onChange={(e) => setFormat(e.target.value as BookFormat)}
                 className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
               >
-                {(Object.keys(FORMAT_LABELS) as BookFormat[]).map((key) => (
+                {FORMAT_KEYS.map((key) => (
                   <option key={key} value={key}>
-                    {FORMAT_LABELS[key]}
+                    {t(`format.${key}`)}
                   </option>
                 ))}
               </select>
@@ -707,14 +711,14 @@ export const BookModal: React.FC<BookModalProps> = ({
             {genre === 'Boshqa' && (
               <div className="sm:col-span-2">
                 <label htmlFor="book-custom-genre" className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5">
-                  Maxsus janr nomi
+                  {t('modal.fieldCustomGenre')}
                 </label>
                 <input
                   id="book-custom-genre"
                   type="text"
                   value={customGenre}
                   onChange={(e) => setCustomGenre(e.target.value)}
-                  placeholder="Masalan: Biografiya"
+                  placeholder={t('modal.fieldCustomGenrePlaceholder')}
                   className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary placeholder:text-muted/60 focus:border-accent focus:outline-none"
                 />
               </div>
@@ -722,7 +726,7 @@ export const BookModal: React.FC<BookModalProps> = ({
 
             <div className="sm:col-span-2">
               <label htmlFor="book-status" className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5">
-                Javon (Holati)
+                {t('modal.fieldShelfStatus')}
               </label>
               <select
                 id="book-status"
@@ -730,9 +734,9 @@ export const BookModal: React.FC<BookModalProps> = ({
                 onChange={(e) => setStatus(e.target.value as BookStatus)}
                 className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/25"
               >
-                {(Object.keys(STATUS_LABELS) as BookStatus[]).map((key) => (
+                {STATUS_KEYS.map((key) => (
                   <option key={key} value={key}>
-                    {STATUS_LABELS[key]}
+                    {t(`status.${key}`)}
                   </option>
                 ))}
               </select>
@@ -742,7 +746,7 @@ export const BookModal: React.FC<BookModalProps> = ({
               <>
                 <div>
                   <label htmlFor="book-track" className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5">
-                    O&apos;qish yo&apos;nalishi
+                    {t('modal.fieldReadingTrack')}
                   </label>
                   <select
                     id="book-track"
@@ -750,16 +754,16 @@ export const BookModal: React.FC<BookModalProps> = ({
                     onChange={(e) => setTrack(e.target.value as BookTrack)}
                     className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-accent focus:outline-none"
                   >
-                    {(Object.keys(TRACK_LABELS) as BookTrack[]).map((key) => (
+                    {TRACK_KEYS.map((key) => (
                       <option key={key} value={key}>
-                        {TRACK_LABELS[key]}
+                        {t(`track.${key}`)}
                       </option>
                     ))}
                   </select>
                 </div>
                 <div>
                   <label htmlFor="book-current-page" className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5">
-                    Hozirgi o&apos;qilgan bet
+                    {t('modal.fieldCurrentPage')}
                   </label>
                   <input
                     id="book-current-page"
@@ -773,7 +777,7 @@ export const BookModal: React.FC<BookModalProps> = ({
                 </div>
                 <div className="sm:col-span-2">
                   <label htmlFor="book-reading-quarter" className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5">
-                    Yillik reja choragi
+                    {t('modal.fieldQuarter')}
                   </label>
                   <select
                     id="book-reading-quarter"
@@ -783,7 +787,7 @@ export const BookModal: React.FC<BookModalProps> = ({
                   >
                     {QUARTER_ORDER.map((q) => (
                       <option key={q} value={q}>
-                        {QUARTER_LABELS[q]}
+                        {t(`quarter.${q}`)}
                       </option>
                     ))}
                   </select>
@@ -795,7 +799,7 @@ export const BookModal: React.FC<BookModalProps> = ({
               <>
                 <div>
                   <label htmlFor="book-quarter" className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5">
-                    Yillik reja choragi
+                    {t('modal.fieldQuarter')}
                   </label>
                   <select
                     id="book-quarter"
@@ -805,14 +809,14 @@ export const BookModal: React.FC<BookModalProps> = ({
                   >
                     {QUARTER_ORDER.map((q) => (
                       <option key={q} value={q}>
-                        {QUARTER_LABELS[q]}
+                        {t(`quarter.${q}`)}
                       </option>
                     ))}
                   </select>
                 </div>
                 <div>
                   <label htmlFor="book-plan-track" className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5">
-                    Yo&apos;nalish
+                    {t('modal.fieldTrackShort')}
                   </label>
                   <select
                     id="book-plan-track"
@@ -820,9 +824,9 @@ export const BookModal: React.FC<BookModalProps> = ({
                     onChange={(e) => setTrack(e.target.value as BookTrack)}
                     className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-accent focus:outline-none"
                   >
-                    {(Object.keys(TRACK_LABELS) as BookTrack[]).map((key) => (
+                    {TRACK_KEYS.map((key) => (
                       <option key={key} value={key}>
-                        {TRACK_LABELS[key]}
+                        {t(`track.${key}`)}
                       </option>
                     ))}
                   </select>
@@ -834,7 +838,7 @@ export const BookModal: React.FC<BookModalProps> = ({
               <div className="sm:col-span-2 space-y-3 rounded-xl border border-line bg-elevated/60 p-4">
                 <div>
                   <span className="block text-xs font-semibold uppercase tracking-wide text-muted mb-2">
-                    Bahoyingiz (1–5 yulduz)
+                    {t('modal.fieldRating')}
                   </span>
                   <div className="flex items-center gap-1.5">
                     {[1, 2, 3, 4, 5].map((star) => (
@@ -842,7 +846,7 @@ export const BookModal: React.FC<BookModalProps> = ({
                         key={star}
                         type="button"
                         onClick={() => setRating(star)}
-                        aria-label={`${star} yulduz`}
+                        aria-label={t('modal.starAria', { star })}
                         className="p-1 transition-transform hover:scale-110"
                       >
                         <Star
@@ -864,7 +868,7 @@ export const BookModal: React.FC<BookModalProps> = ({
                     onChange={(e) => setRereadOnPaper(e.target.checked)}
                     className="h-4 w-4 rounded border-line accent-amber-500"
                   />
-                  <span>Qog&apos;ozda qayta o&apos;qish ro&apos;yxatiga belgilash</span>
+                  <span>{t('modal.rereadCheckbox')}</span>
                 </label>
               </div>
             )}
@@ -872,7 +876,7 @@ export const BookModal: React.FC<BookModalProps> = ({
             {status === 'reserve' && (
               <div className="sm:col-span-2">
                 <label htmlFor="book-reserve-cat" className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5">
-                  Zaxira toifasi
+                  {t('modal.fieldReserveCat')}
                 </label>
                 <select
                   id="book-reserve-cat"
@@ -880,9 +884,9 @@ export const BookModal: React.FC<BookModalProps> = ({
                   onChange={(e) => setReserveCategory(e.target.value as ReserveCategory)}
                   className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-accent focus:outline-none"
                 >
-                  {(Object.keys(RESERVE_LABELS) as ReserveCategory[]).map((key) => (
+                  {RESERVE_KEYS.map((key) => (
                     <option key={key} value={key}>
-                      {RESERVE_LABELS[key]}
+                      {t(`reserve.cat.${key}`)}
                     </option>
                   ))}
                 </select>
@@ -892,7 +896,7 @@ export const BookModal: React.FC<BookModalProps> = ({
             <div className="sm:col-span-2 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <label htmlFor="book-cover-url" className="block text-xs font-semibold uppercase tracking-wide text-muted">
-                  Muqova rasmi havolasi (ixtiyoriy)
+                  {t('modal.fieldCoverUrl')}
                 </label>
                 <input
                   ref={coverInputRef}
@@ -907,7 +911,7 @@ export const BookModal: React.FC<BookModalProps> = ({
                   className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-elevated px-2.5 py-1 text-[11px] font-semibold text-primary transition hover:border-accent hover:text-accent"
                 >
                   <ImagePlus className="h-3.5 w-3.5" />
-                  Kompyuterdan yuklash
+                  {t('modal.uploadFromComputer')}
                 </button>
               </div>
 
@@ -915,7 +919,7 @@ export const BookModal: React.FC<BookModalProps> = ({
                 {(coverPreviewUrl || coverUrl.trim()) && (
                   <img
                     src={coverPreviewUrl || coverUrl.trim()}
-                    alt="Muqova ko'rinishi"
+                    alt={t('modal.coverPreviewAlt')}
                     className="h-14 w-10 rounded-md object-cover border border-line shrink-0"
                   />
                 )}
@@ -928,27 +932,30 @@ export const BookModal: React.FC<BookModalProps> = ({
                     setCoverFile(null);
                     setCoverPreviewUrl(null);
                   }}
-                  placeholder="Bo'sh qoldirilsa, janrga mos badiiy muqova avtomatik yaratiladi"
+                  placeholder={t('modal.coverPlaceholder')}
                   className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary placeholder:text-muted/60 focus:border-accent focus:outline-none"
                 />
               </div>
               {coverFile && (
                 <p className="text-[11px] text-emerald-500">
-                  Tanlangan fayl: {coverFile.name} ({Math.round(coverFile.size / 1024)} KB)
+                  {t('modal.selectedFile', {
+                    name: coverFile.name,
+                    kb: Math.round(coverFile.size / 1024),
+                  })}
                 </p>
               )}
             </div>
 
             <div className="sm:col-span-2">
               <label htmlFor="book-notes" className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5">
-                Qaydlar va qisqacha izoh
+                {t('modal.fieldNotes')}
               </label>
               <textarea
                 id="book-notes"
                 rows={3}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Kitob haqida dastlabki fikrlaringiz yoki nima uchun o'qimoqchi ekaningiz..."
+                placeholder={t('modal.notesPlaceholder')}
                 className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary placeholder:text-muted/60 focus:border-accent focus:outline-none resize-none"
               />
             </div>
@@ -960,7 +967,7 @@ export const BookModal: React.FC<BookModalProps> = ({
               onClick={onClose}
               className="rounded-xl border border-line bg-elevated px-4 py-2.5 text-sm font-medium text-primary transition hover:border-muted"
             >
-              Bekor qilish
+              {t('common.cancel')}
             </button>
             <button
               type="submit"
@@ -968,7 +975,7 @@ export const BookModal: React.FC<BookModalProps> = ({
               className="inline-flex items-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-sm font-semibold text-stone-950 shadow-sm transition hover:bg-accentHover disabled:opacity-50"
             >
               {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-              {editingBook ? "O'zgarishlarni saqlash" : "Kitobni qo'shish"}
+              {editingBook ? t('modal.saveChanges') : t('modal.addBookSubmit')}
             </button>
           </div>
         </form>

@@ -58,6 +58,7 @@ import {
   uploadAdminBookCover,
 } from '../services/api';
 import { useLibraryStore } from '../hooks/useLibraryStore';
+import { translateGenre, useI18n } from '../i18n/I18nContext';
 
 type AdminTab = 'overview' | 'books' | 'users' | 'sessions' | 'requests' | 'errors';
 
@@ -66,6 +67,7 @@ const UserIdentityBadge: React.FC<{
   userEmail: string | null;
   ipAddress: string | null;
 }> = ({ userName, userEmail, ipAddress }) => {
+  const { t } = useI18n();
   if (userEmail) {
     return (
       <span className="inline-flex items-center gap-1.5 rounded-full border border-accent/30 bg-accent/10 px-2.5 py-0.5 text-[11px] font-semibold text-accent">
@@ -78,29 +80,18 @@ const UserIdentityBadge: React.FC<{
     <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-elevated px-2.5 py-0.5 text-[11px] font-medium text-muted">
       <Globe className="h-3 w-3 shrink-0" />
       <span>
-        Anonim / Tizim{ipAddress ? ` · ${ipAddress}` : ''}
+        {t('admin.anonymousSystem')}
+        {ipAddress ? ` · ${ipAddress}` : ''}
       </span>
     </span>
   );
 };
 
-const VERIFICATION_LABELS: Record<'verified' | 'pending' | 'rejected', string> = {
-  verified: 'Tasdiqlangan',
-  pending: 'Kutilmoqda',
-  rejected: 'Rad etilgan',
-};
-
-const DIFFICULTY_LABELS: Record<'easy' | 'medium' | 'heavy', string> = {
-  easy: 'Oson',
-  medium: "O'rtacha",
-  heavy: 'Murakkab',
-};
-
-function formatDateTime(iso: string | null | undefined): string {
+function formatDateTime(iso: string | null | undefined, lang: 'uz' | 'en'): string {
   if (!iso) return '—';
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return iso;
-  return dt.toLocaleString('uz-UZ', {
+  return dt.toLocaleString(lang === 'en' ? 'en-US' : 'uz-UZ', {
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -111,6 +102,7 @@ function formatDateTime(iso: string | null | undefined): string {
 
 export const AdminPage: React.FC = () => {
   const { user, pushToast, refreshLibrary } = useLibraryStore();
+  const { lang, t } = useI18n();
 
   const [activeTab, setActiveTab] = useState<AdminTab>('overview');
   const [loading, setLoading] = useState(false);
@@ -227,11 +219,11 @@ export const AdminPage: React.FC = () => {
     e.target.value = '';
     if (!file) return;
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      pushToast('Faqat JPEG, PNG yoki WebP formatidagi rasmlarni yuklash mumkin.', 'error');
+      pushToast(t('admin.errCoverType'), 'error');
       return;
     }
     if (file.size > 5 * 1024 * 1024) {
-      pushToast('Muqova rasmi 5 MB dan katta bo‘lmasligi kerak.', 'error');
+      pushToast(t('admin.errCoverSize'), 'error');
       return;
     }
     setEditCoverFile(file);
@@ -342,7 +334,7 @@ export const AdminPage: React.FC = () => {
         await loadErrorsAndAudit();
       }
     } catch (err) {
-      const msg = err instanceof ApiError ? err.detail : "Admin ma'lumotlarini yuklab bo'lmadi.";
+      const msg = err instanceof ApiError ? err.detail : t('admin.errLoadFailed');
       pushToast(msg, 'error');
     } finally {
       setLoading(false);
@@ -356,6 +348,7 @@ export const AdminPage: React.FC = () => {
     loadRequests,
     loadErrorsAndAudit,
     pushToast,
+    t,
   ]);
 
   useEffect(() => {
@@ -376,12 +369,12 @@ export const AdminPage: React.FC = () => {
       void loadOverview();
       pushToast(
         nextStatus === 'verified'
-          ? `"${updated.title}" tasdiqlandi.`
-          : `"${updated.title}" rad etildi.`,
+          ? t('admin.toastBookApproved', { title: updated.title })
+          : t('admin.toastBookRejected', { title: updated.title }),
         'success'
       );
     } catch (err) {
-      pushToast(err instanceof ApiError ? err.detail : "Holatni yangilab bo'lmadi.", 'error');
+      pushToast(err instanceof ApiError ? err.detail : t('admin.errGeneric'), 'error');
     }
   };
 
@@ -391,7 +384,7 @@ export const AdminPage: React.FC = () => {
 
     const cleanedTitle = editDraft.title.trim();
     if (!cleanedTitle) {
-      pushToast("Kitob nomi bo'sh bo'lishi mumkin emas.", 'error');
+      pushToast(t('admin.errTitleRequired'), 'error');
       return;
     }
 
@@ -416,7 +409,7 @@ export const AdminPage: React.FC = () => {
       ? Math.max(1, Math.round(Number(editDraft.default_pages)))
       : null;
     if (parsedPages !== null && Number.isNaN(parsedPages)) {
-      pushToast("Betlar soni noto'g'ri kiritilgan.", 'error');
+      pushToast(t('modal.errPagesRange'), 'error');
       return;
     }
 
@@ -424,7 +417,7 @@ export const AdminPage: React.FC = () => {
       ? Math.round(Number(editDraft.published_year))
       : null;
     if (parsedYear !== null && (Number.isNaN(parsedYear) || parsedYear < 500 || parsedYear > 2100)) {
-      pushToast("Nashr yili 500 dan 2100 gacha bo'lishi kerak.", 'error');
+      pushToast(t('admin.errGeneric'), 'error');
       return;
     }
 
@@ -457,9 +450,9 @@ export const AdminPage: React.FC = () => {
       setEditCoverPreview(null);
       void loadOverview();
       void refreshLibrary();
-      pushToast("Kitobning barcha ma'lumotlari saqlandi.", 'success');
+      pushToast(t('admin.toastBookSaved', { title: updated.title }), 'success');
     } catch (err) {
-      pushToast(err instanceof ApiError ? err.detail : "Kitobni saqlab bo'lmadi.", 'error');
+      pushToast(err instanceof ApiError ? err.detail : t('admin.errGeneric'), 'error');
     } finally {
       setSavingBook(false);
     }
@@ -473,9 +466,9 @@ export const AdminPage: React.FC = () => {
         total: Math.max(0, prev.total - 1),
       }));
       void loadOverview();
-      pushToast(`"${book.title}" katalogdan o'chirildi (soft-delete).`, 'info');
+      pushToast(t('admin.toastBookDeleted', { title: book.title }), 'info');
     } catch (err) {
-      pushToast(err instanceof ApiError ? err.detail : "Kitobni o'chirib bo'lmadi.", 'error');
+      pushToast(err instanceof ApiError ? err.detail : t('admin.errGeneric'), 'error');
     }
   };
 
@@ -484,14 +477,9 @@ export const AdminPage: React.FC = () => {
     try {
       const updated = await updateAdminUser(target.id, { role: nextRole });
       setUsersList((prev) => prev.map((u) => (u.id === target.id ? updated : u)));
-      pushToast(
-        nextRole === 'admin'
-          ? `${updated.full_name} administrator qilindi.`
-          : `${updated.full_name} dan admin huquqi olindi.`,
-        'success'
-      );
+      pushToast(t('admin.toastUserUpdated'), 'success');
     } catch (err) {
-      pushToast(err instanceof ApiError ? err.detail : "Rolni o'zgartirib bo'lmadi.", 'error');
+      pushToast(err instanceof ApiError ? err.detail : t('admin.errGeneric'), 'error');
     }
   };
 
@@ -500,14 +488,9 @@ export const AdminPage: React.FC = () => {
     try {
       const updated = await updateAdminUser(target.id, { is_active: nextActive });
       setUsersList((prev) => prev.map((u) => (u.id === target.id ? updated : u)));
-      pushToast(
-        nextActive
-          ? `${updated.full_name} qayta faollashtirildi.`
-          : `${updated.full_name} bloklandi va faol sessiyalari yopildi.`,
-        'info'
-      );
+      pushToast(t('admin.toastUserUpdated'), 'info');
     } catch (err) {
-      pushToast(err instanceof ApiError ? err.detail : "Holatni o'zgartirib bo'lmadi.", 'error');
+      pushToast(err instanceof ApiError ? err.detail : t('admin.errGeneric'), 'error');
     }
   };
 
@@ -520,9 +503,9 @@ export const AdminPage: React.FC = () => {
           : prev.map((s) => (s.id === session.id ? updated : s))
       );
       void loadOverview();
-      pushToast(`${session.user_email} sessiyasi chiqarib yuborildi.`, 'info');
+      pushToast(t('admin.toastSessionRevoked'), 'info');
     } catch (err) {
-      pushToast(err instanceof ApiError ? err.detail : "Sessiyani bekor qilib bo'lmadi.", 'error');
+      pushToast(err instanceof ApiError ? err.detail : t('admin.errGeneric'), 'error');
     }
   };
 
@@ -531,12 +514,9 @@ export const AdminPage: React.FC = () => {
       const updated = await resolveAdminError(errItem.id, !errItem.resolved);
       setErrorsList((prev) => prev.map((e) => (e.id === errItem.id ? updated : e)));
       void loadOverview();
-      pushToast(
-        updated.resolved ? "Xatolik hal qilindi deb belgilandi." : "Xatolik qayta ochildi.",
-        'success'
-      );
+      pushToast(t('admin.toastErrorUpdated'), 'success');
     } catch (err) {
-      pushToast(err instanceof ApiError ? err.detail : "Holatni yangilab bo'lmadi.", 'error');
+      pushToast(err instanceof ApiError ? err.detail : t('admin.errGeneric'), 'error');
     }
   };
 
@@ -544,9 +524,9 @@ export const AdminPage: React.FC = () => {
     setExportingCsv(true);
     try {
       await downloadAdminErrorsCsv();
-      pushToast("error_logs.csv fayli yuklab olindi.", 'success');
+      pushToast(t('admin.toastErrorsCsvDownloaded'), 'success');
     } catch (err) {
-      pushToast(err instanceof ApiError ? err.detail : "CSV yuklab bo'lmadi.", 'error');
+      pushToast(err instanceof ApiError ? err.detail : t('admin.errGeneric'), 'error');
     } finally {
       setExportingCsv(false);
     }
@@ -561,25 +541,28 @@ export const AdminPage: React.FC = () => {
         status_group: reqStatusGroupFilter,
         path: reqPathFilter,
       });
-      pushToast("request_logs.csv fayli yuklab olindi.", 'success');
+      pushToast(t('admin.toastRequestsCsvDownloaded'), 'success');
     } catch (err) {
-      pushToast(err instanceof ApiError ? err.detail : "CSV yuklab bo'lmadi.", 'error');
+      pushToast(err instanceof ApiError ? err.detail : t('admin.errGeneric'), 'error');
     } finally {
       setExportingReqCsv(false);
     }
   };
+
+  const difficultyLabel = (d: 'easy' | 'medium' | 'heavy') =>
+    d === 'heavy' ? t('difficulty.hard') : t(`difficulty.${d}`);
 
   const tabs: Array<{
     id: AdminTab;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
   }> = [
-    { id: 'overview', label: 'Umumiy holat', icon: Activity },
-    { id: 'books', label: 'Kitoblar moderatsiyasi', icon: BookCheck },
-    { id: 'users', label: 'Foydalanuvchilar', icon: Users },
-    { id: 'sessions', label: 'Sessiyalar', icon: Laptop },
-    { id: 'requests', label: "Foydalanuvchi so'rovlari", icon: ListFilter },
-    { id: 'errors', label: 'Xatoliklar & Loglar', icon: FileWarning },
+    { id: 'overview', label: t('admin.tabOverview'), icon: Activity },
+    { id: 'books', label: t('admin.tabBooks'), icon: BookCheck },
+    { id: 'users', label: t('admin.tabUsers'), icon: Users },
+    { id: 'sessions', label: t('admin.tabSessions'), icon: Laptop },
+    { id: 'requests', label: t('admin.tabRequests'), icon: ListFilter },
+    { id: 'errors', label: t('admin.tabErrors'), icon: FileWarning },
   ];
 
   const totalBookPages = Math.max(1, Math.ceil(booksData.total / 25));
@@ -594,14 +577,13 @@ export const AdminPage: React.FC = () => {
           </div>
           <div>
             <p className="text-xs font-semibold uppercase tracking-widest text-accent">
-              Boshqaruv va kuzatuv markazi
+              {t('admin.badge')}
             </p>
             <h2 className="mt-0.5 font-serif text-2xl sm:text-3xl font-bold text-primary">
-              Admin Panel
+              {t('admin.title')}
             </h2>
             <p className="mt-1 text-xs sm:text-sm text-muted">
-              Katalog moderatsiyasi, foydalanuvchilar, faol sessiyalar va tizim xatoliklarini
-              real vaqtda boshqaring.
+              {t('admin.subtitle')}
             </p>
           </div>
         </div>
@@ -613,14 +595,14 @@ export const AdminPage: React.FC = () => {
           className="inline-flex items-center gap-2 self-start sm:self-auto rounded-xl border border-line bg-elevated px-3.5 py-2 text-xs font-semibold text-primary transition hover:border-accent hover:text-accent disabled:opacity-50"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Yangilash
+          {t('admin.refreshBtn')}
         </button>
       </section>
 
-      {/* 5 Tabs */}
+      {/* 6 Tabs */}
       <div
         role="tablist"
-        aria-label="Admin panel bo'limlari"
+        aria-label={t('admin.title')}
         className="flex flex-wrap gap-2 rounded-2xl border border-line bg-surface p-1.5"
       >
         {tabs.map((tab) => {
@@ -646,13 +628,13 @@ export const AdminPage: React.FC = () => {
         })}
       </div>
 
-      {/* TAB 1: Umumiy holat */}
+      {/* TAB 1: Overview */}
       {activeTab === 'overview' && (
         <div className="space-y-6">
           {!overview ? (
             <div className="flex items-center justify-center py-16 text-muted gap-2 text-sm">
               <Loader2 className="h-5 w-5 animate-spin text-accent" />
-              Yuklanmoqda...
+              {t('onboarding.importing')}
             </div>
           ) : (
             <>
@@ -660,7 +642,7 @@ export const AdminPage: React.FC = () => {
                 <div className="rounded-2xl border border-line bg-surface p-5">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold uppercase tracking-wider text-muted">
-                      Jami foydalanuvchilar
+                      {t('admin.kpiUsersTitle')}
                     </span>
                     <Users className="h-4 w-4 text-accent" />
                   </div>
@@ -672,14 +654,14 @@ export const AdminPage: React.FC = () => {
                     onClick={() => setActiveTab('users')}
                     className="mt-2 text-xs font-semibold text-accent hover:underline"
                   >
-                    Foydalanuvchilarni ko&apos;rish →
+                    {t('admin.tabUsers')} →
                   </button>
                 </div>
 
                 <div className="rounded-2xl border border-line bg-surface p-5">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold uppercase tracking-wider text-muted">
-                      Faol sessiyalar
+                      {t('admin.tabSessions')}
                     </span>
                     <Laptop className="h-4 w-4 text-secondary" />
                   </div>
@@ -691,14 +673,14 @@ export const AdminPage: React.FC = () => {
                     onClick={() => setActiveTab('sessions')}
                     className="mt-2 text-xs font-semibold text-secondary hover:underline"
                   >
-                    Sessiyalarni boshqarish →
+                    {t('admin.tabSessions')} →
                   </button>
                 </div>
 
                 <div className="rounded-2xl border border-line bg-surface p-5">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold uppercase tracking-wider text-muted">
-                      Kutilayotgan kitoblar
+                      {t('admin.kpiPendingTitle')}
                     </span>
                     <Clock className="h-4 w-4 text-amber-500" />
                   </div>
@@ -714,14 +696,14 @@ export const AdminPage: React.FC = () => {
                     }}
                     className="mt-2 text-xs font-semibold text-amber-500 hover:underline"
                   >
-                    Moderatsiyaga o&apos;tish →
+                    {t('admin.kpiPendingAction')}
                   </button>
                 </div>
 
                 <div className="rounded-2xl border border-line bg-surface p-5">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold uppercase tracking-wider text-muted">
-                      24 soatlik xatoliklar
+                      {t('admin.kpiErrorsTitle')}
                     </span>
                     <AlertTriangle
                       className={`h-4 w-4 ${
@@ -732,7 +714,7 @@ export const AdminPage: React.FC = () => {
                   <p className="mt-3 font-serif text-3xl font-bold text-primary tabular-nums">
                     {overview.unresolved_errors_24h}{' '}
                     <span className="text-sm font-sans font-normal text-muted">
-                      / {overview.total_errors_24h} jami
+                      / {overview.total_errors_24h}
                     </span>
                   </p>
                   <button
@@ -740,32 +722,38 @@ export const AdminPage: React.FC = () => {
                     onClick={() => setActiveTab('errors')}
                     className="mt-2 text-xs font-semibold text-accent hover:underline"
                   >
-                    Xatolik loglarini ochish →
+                    {t('admin.tabErrors')} →
                   </button>
                 </div>
               </div>
 
               <div className="rounded-2xl border border-line bg-surface p-5 sm:p-6">
                 <h3 className="font-serif text-lg font-bold text-primary mb-4">
-                  Global katalog moderatsiya holati
+                  {t('admin.catalogModerationStatus')}
                 </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 tabular-nums">
                   <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4">
-                    <span className="text-xs font-semibold text-emerald-500">Tasdiqlangan</span>
+                    <span className="text-xs font-semibold text-emerald-500">
+                      {t('verify.verified')}
+                    </span>
                     <p className="mt-1 font-serif text-2xl font-bold text-primary">
-                      {overview.books_by_status.verified} ta
+                      {overview.books_by_status.verified}
                     </p>
                   </div>
                   <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4">
-                    <span className="text-xs font-semibold text-amber-500">Kutilmoqda</span>
+                    <span className="text-xs font-semibold text-amber-500">
+                      {t('verify.pending')}
+                    </span>
                     <p className="mt-1 font-serif text-2xl font-bold text-primary">
-                      {overview.books_by_status.pending} ta
+                      {overview.books_by_status.pending}
                     </p>
                   </div>
                   <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4">
-                    <span className="text-xs font-semibold text-red-400">Rad etilgan</span>
+                    <span className="text-xs font-semibold text-red-400">
+                      {t('verify.rejected')}
+                    </span>
                     <p className="mt-1 font-serif text-2xl font-bold text-primary">
-                      {overview.books_by_status.rejected} ta
+                      {overview.books_by_status.rejected}
                     </p>
                   </div>
                 </div>
@@ -775,17 +763,17 @@ export const AdminPage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 2: Kitoblar moderatsiyasi */}
+      {/* TAB 2: Books Moderation */}
       {activeTab === 'books' && (
         <div className="space-y-4">
           <div className="rounded-2xl border border-line bg-surface p-4 flex flex-col lg:flex-row gap-3 lg:items-center justify-between">
             <div className="flex flex-wrap gap-1.5">
               {(
                 [
-                  { id: '', label: 'Barchasi' },
-                  { id: 'pending', label: 'Kutilmoqda' },
-                  { id: 'verified', label: 'Tasdiqlangan' },
-                  { id: 'rejected', label: 'Rad etilgan' },
+                  { id: '', label: t('common.all') },
+                  { id: 'pending', label: t('verify.pending') },
+                  { id: 'verified', label: t('verify.verified') },
+                  { id: 'rejected', label: t('verify.rejected') },
                 ] as const
               ).map((pill) => (
                 <button
@@ -815,7 +803,7 @@ export const AdminPage: React.FC = () => {
                   setBookQuery(e.target.value);
                   setBookPage(1);
                 }}
-                placeholder="Kitob yoki muallif qidirish..."
+                placeholder={t('admin.searchBookPlaceholder')}
                 className="w-full rounded-xl border border-line bg-elevated pl-9 pr-3 py-2 text-xs sm:text-sm text-primary focus:border-accent focus:outline-none"
               />
             </div>
@@ -826,10 +814,10 @@ export const AdminPage: React.FC = () => {
               <table className="w-full text-left text-xs sm:text-sm">
                 <thead className="border-b border-line bg-elevated/60 text-[11px] uppercase tracking-wider text-muted">
                   <tr>
-                    <th className="px-4 py-3">Kitob & Muallif</th>
-                    <th className="px-4 py-3">Janr & Tafsilot</th>
-                    <th className="px-4 py-3">Holat</th>
-                    <th className="px-4 py-3 text-right">Amallar</th>
+                    <th className="px-4 py-3">{t('admin.thBookAuthors')}</th>
+                    <th className="px-4 py-3">{t('admin.thGenresDetails')}</th>
+                    <th className="px-4 py-3">{t('admin.thStatus')}</th>
+                    <th className="px-4 py-3 text-right">{t('admin.thActions')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
@@ -851,8 +839,8 @@ export const AdminPage: React.FC = () => {
                           <div className="min-w-0">
                             <p className="font-serif font-bold text-primary">{book.title}</p>
                             <p className="text-xs text-muted">
-                              {book.authors.map((a) => a.name).join(', ') || "Noma'lum muallif"} ·{' '}
-                              {book.readers_count} o&apos;quvchi
+                              {book.authors.map((a) => a.name).join(', ') || t('common.unknownAuthor')} ·{' '}
+                              {book.readers_count} {t('admin.thReaders').toLowerCase()}
                             </p>
                           </div>
                         </div>
@@ -865,15 +853,16 @@ export const AdminPage: React.FC = () => {
                                 key={g.slug}
                                 className="rounded-full border border-line bg-elevated px-2 py-0.5 text-[11px] font-medium text-primary"
                               >
-                                {g.name_uz}
+                                {translateGenre(g.name_uz, lang, g.name_en)}
                               </span>
                             ))
                           ) : (
-                            <span className="text-[11px] text-muted">Janrsiz</span>
+                            <span className="text-[11px] text-muted">{t('admin.noGenre')}</span>
                           )}
                         </div>
                         <span className="text-xs text-muted">
-                          {DIFFICULTY_LABELS[book.difficulty]} · {book.default_pages ?? '—'} bet
+                          {difficultyLabel(book.difficulty)} ·{' '}
+                          {book.default_pages ? t('common.pages', { count: book.default_pages }) : '—'}
                           {book.published_year ? ` · ${book.published_year}` : ''}
                           {book.language ? ` · ${book.language.toUpperCase()}` : ''}
                         </span>
@@ -888,7 +877,7 @@ export const AdminPage: React.FC = () => {
                                 : 'bg-red-500/15 text-red-400'
                           }`}
                         >
-                          {VERIFICATION_LABELS[book.verification_status]}
+                          {t(`verify.${book.verification_status}`)}
                         </span>
                       </td>
                       <td className="px-4 py-3">
@@ -900,7 +889,7 @@ export const AdminPage: React.FC = () => {
                               className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 border border-emerald-500/35 px-2.5 py-1 text-xs font-semibold text-emerald-500 hover:bg-emerald-500/25"
                             >
                               <CheckCircle2 className="h-3.5 w-3.5" />
-                              Tasdiqlash
+                              {t('admin.approveBtn')}
                             </button>
                           )}
                           {book.verification_status !== 'rejected' && (
@@ -910,22 +899,22 @@ export const AdminPage: React.FC = () => {
                               className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 border border-amber-500/35 px-2.5 py-1 text-xs font-semibold text-amber-500 hover:bg-amber-500/25"
                             >
                               <XCircle className="h-3.5 w-3.5" />
-                              Rad etish
+                              {t('admin.rejectBtn')}
                             </button>
                           )}
                           <button
                             type="button"
                             onClick={() => openBookEditor(book)}
-                            aria-label="Tahrirlash"
+                            aria-label={t('common.edit')}
                             className="inline-flex items-center gap-1 rounded-lg border border-line bg-elevated px-2.5 py-1.5 text-xs font-medium text-primary hover:border-accent hover:text-accent"
                           >
                             <Edit3 className="h-3.5 w-3.5" />
-                            Tahrirlash
+                            {t('common.edit')}
                           </button>
                           <button
                             type="button"
                             onClick={() => void handleSoftDeleteBook(book)}
-                            aria-label="O'chirish"
+                            aria-label={t('common.delete')}
                             className="rounded-lg border border-line bg-elevated p-1.5 text-muted hover:border-red-500/40 hover:text-red-400"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -937,7 +926,7 @@ export const AdminPage: React.FC = () => {
                   {booksData.items.length === 0 && (
                     <tr>
                       <td colSpan={4} className="px-4 py-10 text-center text-muted">
-                        Tanlangan filtr bo&apos;yicha kitob topilmadi.
+                        {t('admin.booksEmpty')}
                       </td>
                     </tr>
                   )}
@@ -948,7 +937,7 @@ export const AdminPage: React.FC = () => {
             {booksData.total > 25 && (
               <div className="flex items-center justify-between border-t border-line px-4 py-3 text-xs text-muted">
                 <span className="tabular-nums">
-                  Jami {booksData.total} ta kitob · Sahifa {bookPage} / {totalBookPages}
+                  {t('admin.booksTotalCount', { count: booksData.total })} · {bookPage} / {totalBookPages}
                 </span>
                 <div className="flex gap-2">
                   <button
@@ -957,7 +946,7 @@ export const AdminPage: React.FC = () => {
                     onClick={() => setBookPage((p) => Math.max(1, p - 1))}
                     className="rounded-lg border border-line bg-elevated px-3 py-1.5 font-semibold text-primary disabled:opacity-40"
                   >
-                    Oldingi
+                    ←
                   </button>
                   <button
                     type="button"
@@ -965,7 +954,7 @@ export const AdminPage: React.FC = () => {
                     onClick={() => setBookPage((p) => p + 1)}
                     className="rounded-lg border border-line bg-elevated px-3 py-1.5 font-semibold text-primary disabled:opacity-40"
                   >
-                    Keyingi
+                    →
                   </button>
                 </div>
               </div>
@@ -974,7 +963,7 @@ export const AdminPage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 3: Foydalanuvchilar */}
+      {/* TAB 3: Users */}
       {activeTab === 'users' && (
         <div className="space-y-4">
           <div className="rounded-2xl border border-line bg-surface p-4 flex items-center justify-between gap-3">
@@ -984,12 +973,12 @@ export const AdminPage: React.FC = () => {
                 type="text"
                 value={userQuery}
                 onChange={(e) => setUserQuery(e.target.value)}
-                placeholder="Ism yoki Gmail bo'yicha qidirish..."
+                placeholder={t('admin.searchUserPlaceholder')}
                 className="w-full rounded-xl border border-line bg-elevated pl-9 pr-3 py-2 text-xs sm:text-sm text-primary focus:border-accent focus:outline-none"
               />
             </div>
             <span className="text-xs text-muted tabular-nums shrink-0">
-              Jami: {usersList.length} ta
+              {usersList.length}
             </span>
           </div>
 
@@ -998,11 +987,11 @@ export const AdminPage: React.FC = () => {
               <table className="w-full text-left text-xs sm:text-sm">
                 <thead className="border-b border-line bg-elevated/60 text-[11px] uppercase tracking-wider text-muted">
                   <tr>
-                    <th className="px-4 py-3">Foydalanuvchi</th>
-                    <th className="px-4 py-3">Kitoblar / Sessiyalar</th>
-                    <th className="px-4 py-3">Oxirgi kirish</th>
-                    <th className="px-4 py-3">Rol & Holat</th>
-                    <th className="px-4 py-3 text-right">Amallar</th>
+                    <th className="px-4 py-3">{t('admin.thUser')}</th>
+                    <th className="px-4 py-3">{t('admin.thShelfSessions')}</th>
+                    <th className="px-4 py-3">{t('admin.thLastLogin')}</th>
+                    <th className="px-4 py-3">{t('admin.thRole')}</th>
+                    <th className="px-4 py-3 text-right">{t('admin.thActions')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
@@ -1029,7 +1018,7 @@ export const AdminPage: React.FC = () => {
                                 {item.full_name}{' '}
                                 {isSelf && (
                                   <span className="ml-1 rounded-full bg-accent/15 px-2 py-0.5 text-[10px] text-accent">
-                                    Siz
+                                    {t('admin.youLabel')}
                                   </span>
                                 )}
                               </p>
@@ -1038,12 +1027,13 @@ export const AdminPage: React.FC = () => {
                           </div>
                         </td>
                         <td className="px-4 py-3 tabular-nums text-xs text-muted">
-                          <strong className="text-primary">{item.books_count}</strong> kitob ·{' '}
-                          <strong className="text-primary">{item.active_sessions_count}</strong> faol
-                          sessiya
+                          {t('admin.userShelfMeta', {
+                            books: item.books_count,
+                            sessions: item.active_sessions_count,
+                          })}
                         </td>
                         <td className="px-4 py-3 text-xs text-muted tabular-nums">
-                          {formatDateTime(item.last_login_at)}
+                          {formatDateTime(item.last_login_at, lang)}
                         </td>
                         <td className="px-4 py-3">
                           <div className="flex flex-wrap gap-1.5">
@@ -1054,7 +1044,7 @@ export const AdminPage: React.FC = () => {
                                   : 'bg-elevated text-muted'
                               }`}
                             >
-                              {item.role === 'admin' ? 'Admin' : 'Kitobxon'}
+                              {item.role === 'admin' ? t('admin.roleAdmin') : t('admin.roleUser')}
                             </span>
                             <span
                               className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
@@ -1063,7 +1053,7 @@ export const AdminPage: React.FC = () => {
                                   : 'bg-red-500/15 text-red-400'
                               }`}
                             >
-                              {item.is_active ? 'Faol' : 'Bloklangan'}
+                              {item.is_active ? t('admin.statusActive') : t('admin.statusBlocked')}
                             </span>
                           </div>
                         </td>
@@ -1072,26 +1062,24 @@ export const AdminPage: React.FC = () => {
                             <button
                               type="button"
                               disabled={isSelf}
-                              title={isSelf ? "O'z admin huquqingizni olib tashlay olmaysiz" : undefined}
                               onClick={() => void handleToggleUserRole(item)}
                               className="inline-flex items-center gap-1 rounded-lg border border-line bg-elevated px-2.5 py-1.5 text-xs font-semibold text-primary transition hover:border-accent hover:text-accent disabled:opacity-35 disabled:cursor-not-allowed"
                             >
                               {item.role === 'admin' ? (
                                 <>
                                   <ShieldAlert className="h-3.5 w-3.5" />
-                                  Adminlikdan olish
+                                  {t('admin.revokeAdminBtn')}
                                 </>
                               ) : (
                                 <>
                                   <ShieldCheck className="h-3.5 w-3.5" />
-                                  Admin qilish
+                                  {t('admin.makeAdminBtn')}
                                 </>
                               )}
                             </button>
                             <button
                               type="button"
                               disabled={isSelf}
-                              title={isSelf ? "O'z hisobingizni bloklay olmaysiz" : undefined}
                               onClick={() => void handleToggleUserActive(item)}
                               className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition disabled:opacity-35 disabled:cursor-not-allowed ${
                                 item.is_active
@@ -1102,12 +1090,12 @@ export const AdminPage: React.FC = () => {
                               {item.is_active ? (
                                 <>
                                   <UserX className="h-3.5 w-3.5" />
-                                  Bloklash
+                                  {t('admin.blockBtn')}
                                 </>
                               ) : (
                                 <>
                                   <UserCheck className="h-3.5 w-3.5" />
-                                  Faollashtirish
+                                  {t('admin.activateBtn')}
                                 </>
                               )}
                             </button>
@@ -1123,7 +1111,7 @@ export const AdminPage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 4: Sessiyalar */}
+      {/* TAB 4: Sessions */}
       {activeTab === 'sessions' && (
         <div className="space-y-4">
           <div className="rounded-2xl border border-line bg-surface p-4 flex items-center justify-between gap-3">
@@ -1134,10 +1122,10 @@ export const AdminPage: React.FC = () => {
                 onChange={(e) => setActiveSessionsOnly(e.target.checked)}
                 className="h-4 w-4 rounded accent-amber-500"
               />
-              Faqat faol sessiyalarni ko&apos;rsatish
+              {t('admin.onlyActiveCheckbox')}
             </label>
             <span className="text-xs text-muted tabular-nums">
-              {sessionsList.length} ta sessiya
+              {t('admin.activeSessionsCount', { count: sessionsList.length })}
             </span>
           </div>
 
@@ -1146,11 +1134,11 @@ export const AdminPage: React.FC = () => {
               <table className="w-full text-left text-xs sm:text-sm">
                 <thead className="border-b border-line bg-elevated/60 text-[11px] uppercase tracking-wider text-muted">
                   <tr>
-                    <th className="px-4 py-3">Foydalanuvchi</th>
-                    <th className="px-4 py-3">Qurilma & IP</th>
-                    <th className="px-4 py-3">Oxirgi faollik</th>
-                    <th className="px-4 py-3">Holat</th>
-                    <th className="px-4 py-3 text-right">Amal</th>
+                    <th className="px-4 py-3">{t('admin.thUser')}</th>
+                    <th className="px-4 py-3">{t('admin.thDeviceIp')}</th>
+                    <th className="px-4 py-3">{t('admin.thCreatedLastSeen')}</th>
+                    <th className="px-4 py-3">{t('admin.thStatusCol')}</th>
+                    <th className="px-4 py-3 text-right">{t('admin.thActionCol')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
@@ -1163,7 +1151,7 @@ export const AdminPage: React.FC = () => {
                             {sess.user_full_name}{' '}
                             {sess.is_current && (
                               <span className="ml-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-500">
-                                Joriy sessiya
+                                {t('admin.youLabel')}
                               </span>
                             )}
                           </p>
@@ -1171,14 +1159,14 @@ export const AdminPage: React.FC = () => {
                         </td>
                         <td className="px-4 py-3">
                           <p className="font-medium text-primary">
-                            {sess.device_label || "Noma'lum qurilma"}
+                            {sess.device_label || '—'}
                           </p>
                           <p className="text-xs font-mono text-muted">
                             IP: {sess.ip_address || '—'}
                           </p>
                         </td>
                         <td className="px-4 py-3 text-xs text-muted tabular-nums">
-                          {formatDateTime(sess.last_seen_at)}
+                          {formatDateTime(sess.last_seen_at, lang)}
                         </td>
                         <td className="px-4 py-3">
                           <span
@@ -1188,7 +1176,7 @@ export const AdminPage: React.FC = () => {
                                 : 'bg-emerald-500/15 text-emerald-500'
                             }`}
                           >
-                            {isRevoked ? 'Bekor qilingan' : 'Faol'}
+                            {isRevoked ? t('admin.sessionRevokedBadge') : t('admin.statusActive')}
                           </span>
                         </td>
                         <td className="px-4 py-3 text-right">
@@ -1198,7 +1186,7 @@ export const AdminPage: React.FC = () => {
                               onClick={() => void handleRevokeSession(sess)}
                               className="inline-flex items-center gap-1 rounded-lg border border-red-500/35 bg-red-500/10 px-3 py-1.5 text-xs font-semibold text-red-400 transition hover:bg-red-500/20"
                             >
-                              Chiqarib yuborish
+                              {t('admin.revokeSessionBtn')}
                             </button>
                           )}
                         </td>
@@ -1208,7 +1196,7 @@ export const AdminPage: React.FC = () => {
                   {sessionsList.length === 0 && (
                     <tr>
                       <td colSpan={5} className="px-4 py-10 text-center text-muted">
-                        Sessiyalar topilmadi.
+                        {t('admin.sessionsEmpty')}
                       </td>
                     </tr>
                   )}
@@ -1219,7 +1207,7 @@ export const AdminPage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 5: Foydalanuvchi so'rovlari */}
+      {/* TAB 5: User Requests */}
       {activeTab === 'requests' && (
         <div className="space-y-4">
           <div className="rounded-2xl border border-line bg-surface p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
@@ -1228,21 +1216,21 @@ export const AdminPage: React.FC = () => {
                 <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted" />
                 <input
                   type="text"
-                  aria-label="Gmail yoki ism bo'yicha filtr"
+                  aria-label={t('admin.filterEmailPlaceholder')}
                   value={reqUserFilter}
                   onChange={(e) => setReqUserFilter(e.target.value)}
-                  placeholder="Gmail, ism yoki 'anonim'..."
+                  placeholder={t('admin.filterEmailPlaceholder')}
                   className="w-full rounded-xl border border-line bg-elevated pl-8 pr-3 py-2 text-xs text-primary focus:border-accent focus:outline-none"
                 />
               </div>
 
               <select
-                aria-label="HTTP metod filtri"
+                aria-label={t('admin.allMethods')}
                 value={reqMethodFilter}
                 onChange={(e) => setReqMethodFilter(e.target.value)}
                 className="rounded-xl border border-line bg-elevated px-3 py-2 text-xs font-medium text-primary focus:border-accent focus:outline-none"
               >
-                <option value="">Barcha metodlar</option>
+                <option value="">{t('admin.allMethods')}</option>
                 <option value="GET">GET</option>
                 <option value="POST">POST</option>
                 <option value="PATCH">PATCH</option>
@@ -1251,27 +1239,27 @@ export const AdminPage: React.FC = () => {
               </select>
 
               <select
-                aria-label="Status guruhi filtri"
+                aria-label={t('admin.allStatuses2xx')}
                 value={reqStatusGroupFilter}
                 onChange={(e) =>
                   setReqStatusGroupFilter(e.target.value as '' | '2xx' | '4xx' | '5xx')
                 }
                 className="rounded-xl border border-line bg-elevated px-3 py-2 text-xs font-medium text-primary focus:border-accent focus:outline-none"
               >
-                <option value="">Barcha statuslar</option>
-                <option value="2xx">2xx (Muvaffaqiyatli)</option>
-                <option value="4xx">4xx (Mijoz xatoligi)</option>
-                <option value="5xx">5xx (Server xatoligi)</option>
+                <option value="">{t('admin.allStatuses2xx')}</option>
+                <option value="2xx">{t('admin.status2xx')}</option>
+                <option value="4xx">{t('admin.status4xx')}</option>
+                <option value="5xx">{t('admin.status5xx')}</option>
               </select>
 
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted" />
                 <input
                   type="text"
-                  aria-label="Endpoint yo'li bo'yicha qidirish"
+                  aria-label={t('admin.filterPathPlaceholder')}
                   value={reqPathFilter}
                   onChange={(e) => setReqPathFilter(e.target.value)}
-                  placeholder="Yo'l (/api/v1/shelves...)"
+                  placeholder={t('admin.filterPathPlaceholder')}
                   className="w-full rounded-xl border border-line bg-elevated pl-8 pr-3 py-2 text-xs text-primary focus:border-accent focus:outline-none"
                 />
               </div>
@@ -1288,7 +1276,7 @@ export const AdminPage: React.FC = () => {
               ) : (
                 <Download className="h-3.5 w-3.5" />
               )}
-              CSV yuklab olish
+              {t('admin.exportCsvBtn')}
             </button>
           </div>
 
@@ -1329,7 +1317,7 @@ export const AdminPage: React.FC = () => {
                             ipAddress={req.ip_address}
                           />
                           <span className="text-[11px] text-muted tabular-nums">
-                            {formatDateTime(req.created_at)} · Req:{' '}
+                            {formatDateTime(req.created_at, lang)} · Req:{' '}
                             <span className="font-mono">{req.request_id.slice(0, 8)}</span>
                             {req.user_email && req.ip_address ? ` · IP: ${req.ip_address}` : ''}
                           </span>
@@ -1342,7 +1330,6 @@ export const AdminPage: React.FC = () => {
                           onClick={() => setExpandedRequestId(isExpanded ? null : req.id)}
                           className="inline-flex items-center gap-1 rounded-lg border border-line bg-elevated px-2.5 py-1.5 text-xs font-medium text-muted hover:text-primary shrink-0"
                         >
-                          Tafsilotlar
                           {isExpanded ? (
                             <ChevronUp className="h-3.5 w-3.5" />
                           ) : (
@@ -1356,14 +1343,14 @@ export const AdminPage: React.FC = () => {
                       <div className="rounded-xl border border-line bg-app p-3.5 space-y-2 text-[11px] font-mono text-muted">
                         {req.query_params && (
                           <div>
-                            <span className="text-accent font-semibold">Query:</span>{' '}
+                            <span className="text-accent font-semibold">{t('admin.queryParamsLabel')}</span>{' '}
                             <span className="break-all text-primary">{req.query_params}</span>
                           </div>
                         )}
                         {req.request_summary && (
                           <div>
                             <span className="text-accent font-semibold block mb-1">
-                              So&apos;rov ma&apos;lumotlari (scrubbed):
+                              {t('admin.requestPayloadLabel')}
                             </span>
                             <pre className="overflow-x-auto text-primary leading-relaxed">
                               {JSON.stringify(req.request_summary, null, 2)}
@@ -1384,7 +1371,7 @@ export const AdminPage: React.FC = () => {
 
               {requestsList.length === 0 && (
                 <div className="px-4 py-12 text-center text-sm text-muted">
-                  Tanlangan filtr bo&apos;yicha foydalanuvchi so&apos;rovlari topilmadi.
+                  {t('admin.requestsEmpty')}
                 </div>
               )}
             </div>
@@ -1392,33 +1379,33 @@ export const AdminPage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 6: Xatoliklar & Loglar */}
+      {/* TAB 6: Errors & Audit Logs */}
       {activeTab === 'errors' && (
         <div className="space-y-6">
           <div className="rounded-2xl border border-line bg-surface p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <select
-                aria-label="Status kodi filtri"
+                aria-label={t('admin.errorsFilterLabel')}
                 value={errorStatusFilter}
                 onChange={(e) => setErrorStatusFilter(e.target.value as '' | '500' | '400')}
                 className="rounded-xl border border-line bg-elevated px-3 py-2 text-xs font-medium text-primary focus:border-accent focus:outline-none"
               >
-                <option value="">Barcha statuslar (4xx / 5xx)</option>
-                <option value="500">Faqat 500 xatoliklar</option>
-                <option value="400">Faqat 4xx xatoliklar</option>
+                <option value="">{t('admin.allStatuses2xx')}</option>
+                <option value="500">{t('admin.status5xx')}</option>
+                <option value="400">{t('admin.status4xx')}</option>
               </select>
 
               <select
-                aria-label="Hal qilinganlik filtri"
+                aria-label={t('admin.errorsFilterLabel')}
                 value={errorResolvedFilter}
                 onChange={(e) =>
                   setErrorResolvedFilter(e.target.value as 'all' | 'unresolved' | 'resolved')
                 }
                 className="rounded-xl border border-line bg-elevated px-3 py-2 text-xs font-medium text-primary focus:border-accent focus:outline-none"
               >
-                <option value="all">Barcha holatlar</option>
-                <option value="unresolved">Hal qilinmagan</option>
-                <option value="resolved">Hal qilingan</option>
+                <option value="all">{t('admin.allErrors')}</option>
+                <option value="unresolved">{t('admin.unresolvedOnly')}</option>
+                <option value="resolved">{t('admin.resolvedOnly')}</option>
               </select>
             </div>
 
@@ -1433,7 +1420,7 @@ export const AdminPage: React.FC = () => {
               ) : (
                 <Download className="h-3.5 w-3.5" />
               )}
-              CSV yuklab olish
+              {t('admin.exportCsvBtn')}
             </button>
           </div>
 
@@ -1476,7 +1463,7 @@ export const AdminPage: React.FC = () => {
                             ipAddress={err.ip_address}
                           />
                           <span className="text-[11px] text-muted tabular-nums">
-                            {formatDateTime(err.created_at)} · Req:{' '}
+                            {formatDateTime(err.created_at, lang)} · Req:{' '}
                             <span className="font-mono">{err.request_id.slice(0, 8)}</span>
                             {err.user_email && err.ip_address ? ` · IP: ${err.ip_address}` : ''}
                           </span>
@@ -1490,7 +1477,7 @@ export const AdminPage: React.FC = () => {
                             onClick={() => setExpandedErrorId(isExpanded ? null : err.id)}
                             className="inline-flex items-center gap-1 rounded-lg border border-line bg-elevated px-2.5 py-1.5 text-xs font-medium text-muted hover:text-primary"
                           >
-                            {err.stack_trace ? 'Tafsilot / Trace' : 'Tafsilotlar'}
+                            {err.stack_trace ? 'Trace' : '...'}
                             {isExpanded ? (
                               <ChevronUp className="h-3.5 w-3.5" />
                             ) : (
@@ -1508,7 +1495,7 @@ export const AdminPage: React.FC = () => {
                           }`}
                         >
                           <CheckCircle2 className="h-3.5 w-3.5" />
-                          {err.resolved ? 'Hal qilindi' : 'Hal qilindi deb belgilash'}
+                          {err.resolved ? t('admin.resolvedBadge') : t('admin.markResolvedBtn')}
                         </button>
                       </div>
                     </div>
@@ -1517,14 +1504,14 @@ export const AdminPage: React.FC = () => {
                       <div className="rounded-xl border border-line bg-app p-3.5 space-y-2.5 text-[11px] font-mono text-muted">
                         {err.query_params && (
                           <div>
-                            <span className="text-accent font-semibold">Query:</span>{' '}
+                            <span className="text-accent font-semibold">{t('admin.queryParamsLabel')}</span>{' '}
                             <span className="break-all text-primary">{err.query_params}</span>
                           </div>
                         )}
                         {err.request_summary && (
                           <div>
                             <span className="text-accent font-semibold block mb-1">
-                              So&apos;rov ma&apos;lumotlari (scrubbed):
+                              {t('admin.requestPayloadLabel')}
                             </span>
                             <pre className="overflow-x-auto text-primary leading-relaxed">
                               {JSON.stringify(err.request_summary, null, 2)}
@@ -1547,16 +1534,16 @@ export const AdminPage: React.FC = () => {
 
               {errorsList.length === 0 && (
                 <div className="px-4 py-12 text-center text-sm text-muted">
-                  Hozircha qayd etilgan xatoliklar yo&apos;q. Tizim barqaror ishlamoqda.
+                  {t('admin.errorsEmpty')}
                 </div>
               )}
             </div>
           </div>
 
-          {/* Audit Tarixi */}
+          {/* Audit History */}
           <div className="rounded-2xl border border-line bg-surface p-5">
             <h3 className="font-serif text-lg font-bold text-primary mb-3">
-              Audit tarixi (So&apos;nggi admin amallari)
+              {t('admin.auditHeading')}
             </h3>
             {auditLogs.length > 0 ? (
               <div className="divide-y divide-line text-xs">
@@ -1575,13 +1562,13 @@ export const AdminPage: React.FC = () => {
                       )}
                     </div>
                     <span className="text-[11px] text-muted tabular-nums shrink-0">
-                      {formatDateTime(log.created_at)}
+                      {formatDateTime(log.created_at, lang)}
                     </span>
                   </div>
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-muted">Hali admin amallari qayd etilmagan.</p>
+              <p className="text-xs text-muted">{t('admin.auditEmpty')}</p>
             )}
           </div>
         </div>
@@ -1605,20 +1592,20 @@ export const AdminPage: React.FC = () => {
             <div className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-surface/95 backdrop-blur px-6 py-4">
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-widest text-accent">
-                  Global katalog tahriri
+                  {t('admin.editModalKicker')}
                 </p>
                 <h3
                   id="admin-book-edit-title"
                   className="font-serif text-xl font-bold text-primary"
                 >
-                  Kitob detallarini tahrirlash
+                  {t('admin.editModalTitle')}
                 </h3>
               </div>
               <button
                 type="button"
                 disabled={savingBook}
                 onClick={() => setEditingBook(null)}
-                aria-label="Oynani yopish"
+                aria-label={t('modal.closeAria')}
                 className="rounded-lg p-2 text-muted transition hover:bg-elevated hover:text-primary disabled:opacity-40"
               >
                 <X className="h-5 w-5" />
@@ -1632,13 +1619,13 @@ export const AdminPage: React.FC = () => {
                   {editCoverPreview || editDraft.cover_url.trim() ? (
                     <img
                       src={editCoverPreview || editDraft.cover_url.trim()}
-                      alt={editDraft.title || 'Muqova'}
+                      alt={editDraft.title || t('admin.coverSectionLabel')}
                       className="h-32 w-22 aspect-[2/3] rounded-lg border border-line object-cover shadow-md bg-surface"
                     />
                   ) : (
                     <div className="flex h-32 w-22 aspect-[2/3] flex-col items-center justify-center rounded-lg border border-dashed border-line bg-surface text-muted text-[11px] gap-1">
                       <BookOpen className="h-5 w-5" />
-                      <span>Muqovasiz</span>
+                      <span>{t('admin.noCover')}</span>
                     </div>
                   )}
                 </div>
@@ -1649,7 +1636,7 @@ export const AdminPage: React.FC = () => {
                       htmlFor="admin-edit-cover-url"
                       className="text-xs font-semibold uppercase tracking-wide text-muted"
                     >
-                      Muqova rasmi (Fayl yoki URL)
+                      {t('admin.coverSectionLabel')}
                     </label>
                     <div className="flex items-center gap-2">
                       <input
@@ -1665,7 +1652,7 @@ export const AdminPage: React.FC = () => {
                         className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs font-semibold text-primary transition hover:border-accent hover:text-accent"
                       >
                         <ImagePlus className="h-3.5 w-3.5" />
-                        Kompyuterdan yuklash
+                        {t('admin.uploadFileBtn')}
                       </button>
                       {(editCoverPreview || editDraft.cover_url.trim()) && (
                         <button
@@ -1677,7 +1664,7 @@ export const AdminPage: React.FC = () => {
                           }}
                           className="rounded-lg border border-red-500/35 bg-red-500/10 px-2.5 py-1.5 text-xs font-semibold text-red-400 hover:bg-red-500/20"
                         >
-                          Olib tashlash
+                          {t('common.delete')}
                         </button>
                       )}
                     </div>
@@ -1692,12 +1679,15 @@ export const AdminPage: React.FC = () => {
                       setEditCoverPreview(null);
                       setEditDraft((prev) => ({ ...prev, cover_url: e.target.value }));
                     }}
-                    placeholder="https://... (tashqi havola Supabase Storage'ga nusxalanadi)"
+                    placeholder={t('admin.coverUrlInputPlaceholder')}
                     className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-xs sm:text-sm text-primary focus:border-accent focus:outline-none"
                   />
                   {editCoverFile && (
                     <p className="text-[11px] text-emerald-500">
-                      Yuklashga tayyor: {editCoverFile.name} ({Math.round(editCoverFile.size / 1024)} KB)
+                      {t('modal.selectedFile', {
+                        name: editCoverFile.name,
+                        kb: Math.round(editCoverFile.size / 1024),
+                      })}
                     </p>
                   )}
                 </div>
@@ -1709,7 +1699,7 @@ export const AdminPage: React.FC = () => {
                     htmlFor="admin-edit-title"
                     className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
                   >
-                    Kitob nomi *
+                    {t('admin.fieldBookTitle')}
                   </label>
                   <input
                     id="admin-edit-title"
@@ -1728,7 +1718,7 @@ export const AdminPage: React.FC = () => {
                     htmlFor="admin-edit-authors"
                     className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
                   >
-                    Muallif(lar) (vergul bilan ajrating)
+                    {t('admin.fieldAuthors')}
                   </label>
                   <input
                     id="admin-edit-authors"
@@ -1737,7 +1727,7 @@ export const AdminPage: React.FC = () => {
                     onChange={(e) =>
                       setEditDraft((prev) => ({ ...prev, authorsInput: e.target.value }))
                     }
-                    placeholder="Masalan: Abdulla Qodiriy"
+                    placeholder={t('admin.fieldAuthorsPlaceholder')}
                     className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-accent focus:outline-none"
                   />
                 </div>
@@ -1747,7 +1737,7 @@ export const AdminPage: React.FC = () => {
                     htmlFor="admin-edit-genre"
                     className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
                   >
-                    Asosiy janr
+                    {t('admin.fieldPrimaryGenre')}
                   </label>
                   <select
                     id="admin-edit-genre"
@@ -1759,7 +1749,7 @@ export const AdminPage: React.FC = () => {
                   >
                     {genreDropdownOptions.map((g) => (
                       <option key={g} value={g}>
-                        {g}
+                        {translateGenre(g, lang)}
                       </option>
                     ))}
                   </select>
@@ -1770,7 +1760,7 @@ export const AdminPage: React.FC = () => {
                     htmlFor="admin-edit-extra-genres"
                     className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
                   >
-                    Qo&apos;shimcha janrlar (ixtiyoriy)
+                    {t('admin.fieldGenresLabel')}
                   </label>
                   <input
                     id="admin-edit-extra-genres"
@@ -1779,7 +1769,7 @@ export const AdminPage: React.FC = () => {
                     onChange={(e) =>
                       setEditDraft((prev) => ({ ...prev, extraGenresInput: e.target.value }))
                     }
-                    placeholder="Vergul bilan: Tarix, Falsafa"
+                    placeholder={t('admin.customGenrePlaceholder')}
                     className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-accent focus:outline-none"
                   />
                 </div>
@@ -1790,7 +1780,7 @@ export const AdminPage: React.FC = () => {
                       htmlFor="admin-edit-custom-genre"
                       className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
                     >
-                      Yangi / maxsus janr nomi
+                      {t('modal.fieldCustomGenre')}
                     </label>
                     <input
                       id="admin-edit-custom-genre"
@@ -1799,7 +1789,7 @@ export const AdminPage: React.FC = () => {
                       onChange={(e) =>
                         setEditDraft((prev) => ({ ...prev, customGenre: e.target.value }))
                       }
-                      placeholder="Masalan: Biografiya"
+                      placeholder={t('modal.fieldCustomGenrePlaceholder')}
                       className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-accent focus:outline-none"
                     />
                   </div>
@@ -1810,7 +1800,7 @@ export const AdminPage: React.FC = () => {
                     htmlFor="admin-edit-status"
                     className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
                   >
-                    Moderatsiya holati
+                    {t('admin.fieldVerifyStatus')}
                   </label>
                   <select
                     id="admin-edit-status"
@@ -1823,9 +1813,9 @@ export const AdminPage: React.FC = () => {
                     }
                     className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-accent focus:outline-none"
                   >
-                    <option value="verified">Tasdiqlangan</option>
-                    <option value="pending">Kutilmoqda</option>
-                    <option value="rejected">Rad etilgan</option>
+                    <option value="verified">{t('verify.verified')}</option>
+                    <option value="pending">{t('verify.pending')}</option>
+                    <option value="rejected">{t('verify.rejected')}</option>
                   </select>
                 </div>
 
@@ -1834,7 +1824,7 @@ export const AdminPage: React.FC = () => {
                     htmlFor="admin-edit-difficulty"
                     className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
                   >
-                    Qiyinlik darajasi
+                    {t('admin.fieldDifficulty')}
                   </label>
                   <select
                     id="admin-edit-difficulty"
@@ -1847,9 +1837,9 @@ export const AdminPage: React.FC = () => {
                     }
                     className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-accent focus:outline-none"
                   >
-                    <option value="easy">Oson</option>
-                    <option value="medium">O&apos;rtacha</option>
-                    <option value="heavy">Murakkab</option>
+                    <option value="easy">{t('difficulty.easy')}</option>
+                    <option value="medium">{t('difficulty.medium')}</option>
+                    <option value="heavy">{t('difficulty.hard')}</option>
                   </select>
                 </div>
 
@@ -1858,7 +1848,7 @@ export const AdminPage: React.FC = () => {
                     htmlFor="admin-edit-pages"
                     className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
                   >
-                    Standart betlar soni
+                    {t('admin.fieldPages')}
                   </label>
                   <input
                     id="admin-edit-pages"
@@ -1878,7 +1868,7 @@ export const AdminPage: React.FC = () => {
                     htmlFor="admin-edit-year"
                     className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
                   >
-                    Nashr yili
+                    {t('admin.fieldYear')}
                   </label>
                   <input
                     id="admin-edit-year"
@@ -1889,7 +1879,7 @@ export const AdminPage: React.FC = () => {
                     onChange={(e) =>
                       setEditDraft((prev) => ({ ...prev, published_year: e.target.value }))
                     }
-                    placeholder="Masalan: 2024"
+                    placeholder="2024"
                     className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary tabular-nums focus:border-accent focus:outline-none"
                   />
                 </div>
@@ -1899,7 +1889,7 @@ export const AdminPage: React.FC = () => {
                     htmlFor="admin-edit-language"
                     className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
                   >
-                    Til kodi
+                    {t('admin.fieldLang')}
                   </label>
                   <select
                     id="admin-edit-language"
@@ -1909,11 +1899,11 @@ export const AdminPage: React.FC = () => {
                     }
                     className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-accent focus:outline-none"
                   >
-                    <option value="uz">O&apos;zbek (uz)</option>
-                    <option value="ru">Rus (ru)</option>
-                    <option value="en">Ingliz (en)</option>
-                    <option value="ar">Arab (ar)</option>
-                    <option value="tr">Turk (tr)</option>
+                    <option value="uz">{t('admin.langUz')}</option>
+                    <option value="ru">{t('admin.langRu')}</option>
+                    <option value="en">{t('admin.langEn')}</option>
+                    <option value="ar">{t('admin.langAr')}</option>
+                    <option value="tr">{t('admin.langTr')}</option>
                   </select>
                 </div>
 
@@ -1922,7 +1912,7 @@ export const AdminPage: React.FC = () => {
                     htmlFor="admin-edit-isbn"
                     className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
                   >
-                    ISBN-13 (ixtiyoriy)
+                    {t('admin.fieldIsbn')}
                   </label>
                   <input
                     id="admin-edit-isbn"
@@ -1942,7 +1932,7 @@ export const AdminPage: React.FC = () => {
                     htmlFor="admin-edit-description"
                     className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
                   >
-                    Kitob tavsifi / annotatsiya
+                    {t('admin.fieldDescription')}
                   </label>
                   <textarea
                     id="admin-edit-description"
@@ -1951,7 +1941,7 @@ export const AdminPage: React.FC = () => {
                     onChange={(e) =>
                       setEditDraft((prev) => ({ ...prev, description: e.target.value }))
                     }
-                    placeholder="Kitob haqida qisqacha ma'lumot..."
+                    placeholder={t('admin.descriptionPlaceholder')}
                     className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-accent focus:outline-none"
                   />
                 </div>
@@ -1964,7 +1954,7 @@ export const AdminPage: React.FC = () => {
                   onClick={() => setEditingBook(null)}
                   className="rounded-xl border border-line bg-elevated px-4 py-2 text-xs sm:text-sm font-semibold text-primary hover:bg-surface disabled:opacity-50"
                 >
-                  Bekor qilish
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
@@ -1976,7 +1966,7 @@ export const AdminPage: React.FC = () => {
                   ) : (
                     <Check className="h-4 w-4" />
                   )}
-                  Saqlash
+                  {t('common.save')}
                 </button>
               </div>
             </form>

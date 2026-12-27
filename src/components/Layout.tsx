@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { ActiveView, Book, isReserveShelfBook } from '../types/book';
 import { useLibraryStore } from '../hooks/useLibraryStore';
+import { useI18n } from '../i18n/I18nContext';
 import { TopBar } from './TopBar';
 
 interface LayoutProps {
@@ -40,6 +41,7 @@ export const Layout: React.FC<LayoutProps> = ({
     importBackupJson,
     resetToSeedData,
   } = useLibraryStore();
+  const { t } = useI18n();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [pendingImport, setPendingImport] = useState<{
@@ -68,35 +70,35 @@ export const Layout: React.FC<LayoutProps> = ({
   }> = [
     {
       id: 'dashboard',
-      label: 'Bosh sahifa & Statistika',
-      shortLabel: 'Statistika',
+      label: t('nav.dashboard'),
+      shortLabel: t('nav.dashboard').split(' ')[0],
       icon: BarChart3,
     },
     {
       id: 'reading',
-      label: "Hozir o'qiyotganlarim",
-      shortLabel: "O'qilmoqda",
+      label: t('nav.reading'),
+      shortLabel: t('status.short.reading'),
       icon: BookOpen,
       count: counts.reading,
     },
     {
       id: 'want_to_read',
-      label: "O'qimoqchi bo'lganlarim",
-      shortLabel: 'Yillik reja',
+      label: t('nav.plan'),
+      shortLabel: t('status.short.want_to_read'),
       icon: CalendarRange,
       count: counts.want_to_read,
     },
     {
       id: 'completed',
-      label: "O'qiganlarim",
-      shortLabel: "O'qilgan",
+      label: t('nav.completed'),
+      shortLabel: t('status.short.completed'),
       icon: BookMarked,
       count: counts.completed,
     },
     {
       id: 'reserve',
-      label: 'Zaxira javoni',
-      shortLabel: 'Zaxira',
+      label: t('nav.reserve'),
+      shortLabel: t('status.short.reserve'),
       icon: Archive,
       count: counts.reserve,
     },
@@ -104,7 +106,7 @@ export const Layout: React.FC<LayoutProps> = ({
       ? [
           {
             id: 'admin' as ActiveView,
-            label: 'Admin Panel',
+            label: t('nav.admin'),
             shortLabel: 'Admin',
             icon: Shield,
           },
@@ -157,14 +159,14 @@ export const Layout: React.FC<LayoutProps> = ({
         <div className="flex items-center gap-3 border-b border-line px-5 h-16">
           <img
             src="/logo.png"
-            alt="Shaxsiy Kutubxona"
+            alt={t('app.title')}
             className="h-10 w-10 shrink-0 rounded-xl border border-accent/30 object-cover shadow-sm"
           />
           <div className="min-w-0">
             <h1 className="font-serif text-lg font-bold tracking-tight text-primary truncate">
-              Shaxsiy Kutubxona
+              {t('app.title')}
             </h1>
-            <p className="text-[11px] text-muted truncate">Mutolaa va tafakkur maskani</p>
+            <p className="text-[11px] text-muted truncate">{t('app.subtitle')}</p>
           </div>
         </div>
 
@@ -213,9 +215,11 @@ export const Layout: React.FC<LayoutProps> = ({
           <div className="rounded-xl border border-line bg-elevated/70 p-3">
             <div className="flex items-center justify-between mb-2">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-muted">
-                Zaxira nusxa (JSON)
+                {t('backup.title')}
               </span>
-              <span className="text-[10px] text-muted tabular-nums">{books.length} kitob</span>
+              <span className="text-[10px] text-muted tabular-nums">
+                {t('backup.booksShort', { count: books.length })}
+              </span>
             </div>
             <div className="grid grid-cols-2 gap-2">
               <button
@@ -224,7 +228,7 @@ export const Layout: React.FC<LayoutProps> = ({
                 className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-2 text-xs font-semibold text-primary transition hover:border-accent hover:text-accent"
               >
                 <Download className="h-3.5 w-3.5" />
-                Eksport
+                {t('backup.export')}
               </button>
               <button
                 type="button"
@@ -232,7 +236,7 @@ export const Layout: React.FC<LayoutProps> = ({
                 className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-2 text-xs font-semibold text-primary transition hover:border-accent hover:text-accent"
               >
                 <Upload className="h-3.5 w-3.5" />
-                Import
+                {t('backup.import')}
               </button>
             </div>
           </div>
@@ -243,7 +247,7 @@ export const Layout: React.FC<LayoutProps> = ({
             className="flex w-full items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium text-muted transition hover:bg-elevated hover:text-primary"
           >
             <RotateCcw className="h-3 w-3" />
-            Boshlang&apos;ich to&apos;plamni tiklash
+            {t('backup.resetSeed')}
           </button>
         </div>
       </aside>
@@ -263,7 +267,7 @@ export const Layout: React.FC<LayoutProps> = ({
               alt=""
               className="h-5 w-5 shrink-0 rounded-md border border-accent/30 object-cover"
             />
-            Shaxsiy Kutubxona
+            {t('app.title')}
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -272,7 +276,7 @@ export const Layout: React.FC<LayoutProps> = ({
               className="inline-flex items-center gap-1 rounded-lg border border-line bg-elevated px-2.5 py-1 font-medium text-primary"
             >
               <Download className="h-3 w-3 text-accent" />
-              Eksport
+              {t('backup.export')}
             </button>
             <button
               type="button"
@@ -280,7 +284,7 @@ export const Layout: React.FC<LayoutProps> = ({
               className="inline-flex items-center gap-1 rounded-lg border border-line bg-elevated px-2.5 py-1 font-medium text-primary"
             >
               <Upload className="h-3 w-3 text-accent" />
-              Import
+              {t('backup.import')}
             </button>
           </div>
         </div>
@@ -344,7 +348,7 @@ export const Layout: React.FC<LayoutProps> = ({
             <button
               type="button"
               onClick={() => dismissToast(toast.id)}
-              aria-label="Xabarni yopish"
+              aria-label={t('common.close')}
               className="rounded-md p-1 text-muted hover:bg-elevated hover:text-primary"
             >
               <X className="h-3.5 w-3.5" />
@@ -367,13 +371,11 @@ export const Layout: React.FC<LayoutProps> = ({
             onClick={(e) => e.stopPropagation()}
           >
             <h3 id="import-modal-title" className="font-serif text-xl font-bold text-primary">
-              Zaxira nusxani yuklash
+              {t('backup.confirmTitle')}
             </h3>
             <p className="text-sm text-muted leading-relaxed">
-              <strong className="text-primary">{pendingImport.fileName}</strong> faylida{' '}
-              <strong className="text-accent tabular-nums">{pendingImport.bookCount} ta kitob</strong> va{' '}
-              <strong className="text-accent tabular-nums">{pendingImport.logCount} ta mutolaa qaydi</strong>{' '}
-              topildi. Davom etsangiz, hozirgi ma&apos;lumotlar ushbu fayl bilan almashtiriladi.
+              <strong className="text-primary">{pendingImport.fileName}</strong> —{' '}
+              {t('backup.confirmBody', { count: pendingImport.bookCount })}
             </p>
             <div className="flex justify-end gap-2.5 pt-2">
               <button
@@ -381,7 +383,7 @@ export const Layout: React.FC<LayoutProps> = ({
                 onClick={() => setPendingImport(null)}
                 className="rounded-xl border border-line bg-elevated px-4 py-2 text-sm font-medium text-primary"
               >
-                Bekor qilish
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -391,7 +393,7 @@ export const Layout: React.FC<LayoutProps> = ({
                 }}
                 className="rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-stone-950 hover:bg-accentHover"
               >
-                Yuklash va almashtirish
+                {t('backup.confirmAccept')}
               </button>
             </div>
           </div>
@@ -412,11 +414,10 @@ export const Layout: React.FC<LayoutProps> = ({
             onClick={(e) => e.stopPropagation()}
           >
             <h3 id="reset-modal-title" className="font-serif text-xl font-bold text-primary">
-              Boshlang&apos;ich ma&apos;lumotlarni tiklash
+              {t('onboarding.import81Title')}
             </h3>
             <p className="text-sm text-muted leading-relaxed">
-              Dastlabki 81 ta boshlang&apos;ich reja kitoblari hisobingizdagi javonga dublikatlarsiz
-              yuklanadi. Avval JSON eksport qilib olishingiz mumkin.
+              {t('onboarding.import81Desc')}
             </p>
             <div className="flex justify-end gap-2.5 pt-2">
               <button
@@ -424,7 +425,7 @@ export const Layout: React.FC<LayoutProps> = ({
                 onClick={() => setResetModalOpen(false)}
                 className="rounded-xl border border-line bg-elevated px-4 py-2 text-sm font-medium text-primary"
               >
-                Bekor qilish
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -434,7 +435,7 @@ export const Layout: React.FC<LayoutProps> = ({
                 }}
                 className="rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-stone-950 hover:bg-accentHover"
               >
-                Ha, yuklash
+                {t('backup.confirmAccept')}
               </button>
             </div>
           </div>

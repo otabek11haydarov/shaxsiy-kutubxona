@@ -12,10 +12,10 @@ import {
 import {
   ActiveView,
   Book,
-  STATUS_SHORT_LABELS,
   normalizeUzbekSearch,
 } from '../types/book';
 import { useLibraryStore } from '../hooks/useLibraryStore';
+import { LanguageSwitcher, translateGenre, useI18n } from '../i18n/I18nContext';
 import { BookCoverArt, FormatBadge } from './BookCard';
 
 interface TopBarProps {
@@ -39,6 +39,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     logout,
   } = useLibraryStore();
 
+  const { lang, t } = useI18n();
   const [avatarFailed, setAvatarFailed] = useState(false);
 
   useEffect(() => {
@@ -76,8 +77,9 @@ export const TopBar: React.FC<TopBarProps> = ({
     }
     return books
       .filter((book) => {
+        const genreEn = translateGenre(book.genre, 'en', book.genreEn);
         const haystack = normalizeUzbekSearch(
-          `${book.title} ${book.author} ${book.genre} ${book.notes} ${book.quotes.join(' ')}`
+          `${book.title} ${book.author} ${book.genre} ${genreEn} ${book.notes} ${book.quotes.join(' ')}`
         );
         return haystack.includes(q);
       })
@@ -120,12 +122,12 @@ export const TopBar: React.FC<TopBarProps> = ({
               setSearchQuery('');
               setSearchOpen(true);
             }}
-            aria-label="Global qidiruvni ochish"
+            aria-label={t('topbar.searchPlaceholder')}
             className="flex flex-1 max-w-md items-center gap-2.5 rounded-xl border border-line bg-elevated px-3.5 py-2 text-left text-sm text-muted transition hover:border-accent/50 hover:text-primary"
           >
             <Search className="h-4 w-4 shrink-0 text-muted" />
             <span className="truncate flex-1 text-xs sm:text-sm">
-              Kitob, muallif yoki iqtibos qidirish...
+              {t('topbar.searchPlaceholder')}
             </span>
             <kbd className="hidden sm:inline-flex items-center rounded-md border border-line bg-surface px-1.5 py-0.5 font-mono text-[10px] font-semibold text-muted">
               Ctrl+K
@@ -133,13 +135,13 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
 
           {/* Right KPI Strip & Actions */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             {/* Daily 20-page Progress Ring */}
             <button
               type="button"
               onClick={() => setGoalModalOpen(true)}
-              title="Kunlik mutolaa maqsadini o'zgartirish uchun bosing"
-              className={`flex items-center gap-2 rounded-xl border px-2.5 sm:px-3 py-1.5 transition ${
+              title={t('topbar.editGoalTitle')}
+              className={`flex items-center gap-2 rounded-xl border px-2 sm:px-3 py-1.5 transition ${
                 goalMet
                   ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-500 dark:text-emerald-400'
                   : 'border-line bg-elevated text-primary hover:border-accent/50'
@@ -170,10 +172,10 @@ export const TopBar: React.FC<TopBarProps> = ({
               </svg>
               <div className="hidden sm:flex flex-col items-start leading-tight">
                 <span className="text-[10px] uppercase tracking-wider text-muted font-medium">
-                  Kunlik me&apos;yor
+                  {t('topbar.dailyNormLabel')}
                 </span>
                 <span className="text-xs font-bold tabular-nums">
-                  Bugun: {todayPages} / {dailyGoal} bet
+                  {t('topbar.todayProgress', { read: todayPages, goal: dailyGoal })}
                 </span>
               </div>
               <span className="sm:hidden text-xs font-bold tabular-nums">
@@ -183,8 +185,8 @@ export const TopBar: React.FC<TopBarProps> = ({
 
             {/* Streak Badge */}
             <div
-              title={`Ketma-ket kamida ${dailyGoal} bet o'qilgan kunlar soni`}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-bold tabular-nums ${
+              title={t('topbar.streakTitle')}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-2 sm:px-3 py-2 text-xs sm:text-sm font-bold tabular-nums ${
                 streakDays > 0
                   ? 'border-amber-500/35 bg-amber-500/12 text-amber-600 dark:text-amber-300'
                   : 'border-line bg-elevated text-muted'
@@ -195,26 +197,28 @@ export const TopBar: React.FC<TopBarProps> = ({
                   streakDays > 0 ? 'fill-amber-500 text-amber-500' : 'text-muted'
                 }`}
               />
-              <span>🔥 {streakDays} kun</span>
+              <span>🔥 {t('topbar.streakValue', { count: streakDays })}</span>
             </div>
 
             {/* Add Book CTA */}
             <button
               type="button"
               onClick={onOpenAddBook}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold text-stone-950 shadow-sm transition hover:bg-accentHover"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-2.5 sm:px-3.5 py-2 text-xs sm:text-sm font-semibold text-stone-950 shadow-sm transition hover:bg-accentHover"
             >
               <Plus className="h-4 w-4 shrink-0" />
-              <span className="hidden md:inline">Kitob qo&apos;shish</span>
-              <span className="md:hidden">Qo&apos;shish</span>
+              <span className="hidden md:inline">{t('topbar.addBook')}</span>
             </button>
+
+            {/* Language Switcher (UZ | EN) */}
+            <LanguageSwitcher />
 
             {/* Theme Toggle */}
             <button
               type="button"
               onClick={toggleTheme}
-              aria-label={theme === 'dark' ? "Kunduzgi rejimga o'tish" : "Tungi rejimga o'tish"}
-              title={theme === 'dark' ? 'Kunduzgi rejim' : 'Tungi rejim'}
+              aria-label={theme === 'dark' ? t('common.themeLight') : t('common.themeDark')}
+              title={theme === 'dark' ? t('common.themeLight') : t('common.themeDark')}
               className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-elevated text-muted transition hover:border-accent/50 hover:text-accent"
             >
               {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
@@ -248,12 +252,12 @@ export const TopBar: React.FC<TopBarProps> = ({
                 <button
                   type="button"
                   onClick={() => void logout()}
-                  title="Tizimdan chiqish"
-                  aria-label="Chiqish"
+                  title={t('topbar.signOutTitle')}
+                  aria-label={t('topbar.signOut')}
                   className="inline-flex items-center gap-1 rounded-xl border border-line bg-elevated px-2.5 py-2 text-xs font-medium text-muted transition hover:border-red-500/40 hover:text-red-400"
                 >
                   <LogOut className="h-3.5 w-3.5 shrink-0" />
-                  <span className="hidden xl:inline">Chiqish</span>
+                  <span className="hidden xl:inline">{t('topbar.signOut')}</span>
                 </button>
               </div>
             )}
@@ -267,7 +271,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           className="fixed inset-0 z-50 flex items-start justify-center bg-black/70 backdrop-blur-sm px-4 pt-16 sm:pt-24"
           role="dialog"
           aria-modal="true"
-          aria-label="Global kitob qidiruvi"
+          aria-label={t('common.search')}
           onClick={() => setSearchOpen(false)}
         >
           <div
@@ -280,7 +284,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Kitob nomi, muallif, janr yoki iqtibos bo'yicha qidiring..."
+                placeholder={t('topbar.searchModalPlaceholder')}
                 className="flex-1 bg-transparent text-sm sm:text-base text-primary placeholder:text-muted/70 focus:outline-none"
                 autoFocus
               />
@@ -289,7 +293,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   type="button"
                   onClick={() => setSearchQuery('')}
                   className="rounded-lg p-1 text-muted hover:bg-elevated hover:text-primary"
-                  aria-label="Qidiruvni tozalash"
+                  aria-label={t('common.close')}
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -323,17 +327,17 @@ export const TopBar: React.FC<TopBarProps> = ({
                               {book.title}
                             </span>
                             <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[10px] font-semibold text-accent shrink-0">
-                              {STATUS_SHORT_LABELS[book.status]}
+                              {t(`status.short.${book.status}`)}
                             </span>
                           </div>
                           <p className="text-xs text-muted truncate mt-0.5">
-                            {book.author} · {book.genre}
+                            {book.author} · {translateGenre(book.genre, lang, book.genreEn)}
                           </p>
                         </div>
                         <div className="hidden sm:flex items-center gap-2 shrink-0">
                           <FormatBadge format={book.format} compact />
                           <span className="text-xs text-muted tabular-nums">
-                            {book.totalPages} bet
+                            {t('common.pages', { count: book.totalPages })}
                           </span>
                         </div>
                       </button>
@@ -343,10 +347,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               ) : (
                 <div className="py-12 text-center">
                   <p className="text-sm font-medium text-primary">
-                    &ldquo;{searchQuery}&rdquo; bo&apos;yicha hech qanday kitob topilmadi
-                  </p>
-                  <p className="mt-1 text-xs text-muted">
-                    Boshqa kalit so&apos;z yoki muallif ismini kiriting.
+                    {t('topbar.searchEmpty')}
                   </p>
                 </div>
               )}
@@ -372,13 +373,13 @@ export const TopBar: React.FC<TopBarProps> = ({
               <div className="flex items-center gap-2">
                 <SlidersHorizontal className="h-4 w-4 text-accent" />
                 <h3 id="daily-goal-title" className="font-serif text-lg font-bold text-primary">
-                  Kunlik mutolaa maqsadi
+                  {t('topbar.goalModalTitle')}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setGoalModalOpen(false)}
-                aria-label="Yopish"
+                aria-label={t('common.close')}
                 className="rounded-lg p-1 text-muted hover:bg-elevated hover:text-primary"
               >
                 <X className="h-4 w-4" />
@@ -388,7 +389,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <form onSubmit={handleSaveGoal} className="space-y-4">
               <div>
                 <label htmlFor="daily-goal-input" className="block text-xs text-muted mb-1.5">
-                  Har kuni kamida nechta bet o&apos;qimoqchisiz?
+                  {t('topbar.goalModalSubtitle')}
                 </label>
                 <input
                   id="daily-goal-input"
@@ -411,7 +412,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                           : 'border-line bg-elevated text-muted hover:text-primary'
                       }`}
                     >
-                      {preset} bet/kun
+                      {t('topbar.goalPresetUnit', { count: preset })}
                     </button>
                   ))}
                 </div>
@@ -423,13 +424,13 @@ export const TopBar: React.FC<TopBarProps> = ({
                   onClick={() => setGoalModalOpen(false)}
                   className="rounded-xl border border-line bg-elevated px-3.5 py-2 text-xs font-medium text-primary"
                 >
-                  Bekor qilish
+                  {t('common.cancel')}
                 </button>
                 <button
                   type="submit"
                   className="rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-stone-950 hover:bg-accentHover"
                 >
-                  Saqlash
+                  {t('common.save')}
                 </button>
               </div>
             </form>

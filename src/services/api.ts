@@ -469,10 +469,10 @@ export interface BulkImportShelfItemPayload {
 }
 
 export function mapApiUserBookToBook(item: ApiUserBook): Book {
-  const primaryGenre =
-    item.book.genres.find((g) => g.is_primary)?.name_uz ||
-    item.book.genres[0]?.name_uz ||
-    'Boshqa';
+  const primaryGenreObj =
+    item.book.genres.find((g) => g.is_primary) || item.book.genres[0] || null;
+  const primaryGenre = primaryGenreObj?.name_uz || 'Boshqa';
+  const primaryGenreEn = primaryGenreObj?.name_en ?? null;
   const authorNames =
     item.book.authors.map((a) => a.name).join(', ') || "Noma'lum muallif";
 
@@ -482,6 +482,7 @@ export function mapApiUserBookToBook(item: ApiUserBook): Book {
     title: item.book.title,
     author: authorNames,
     genre: primaryGenre,
+    genreEn: primaryGenreEn,
     status: item.status,
     format: item.format,
     track: item.track,

@@ -10,6 +10,7 @@ import {
   Sun,
 } from 'lucide-react';
 import { useLibraryStore } from '../hooks/useLibraryStore';
+import { LanguageSwitcher, useI18n } from '../i18n/I18nContext';
 
 export const LoginPage: React.FC = () => {
   const {
@@ -19,6 +20,7 @@ export const LoginPage: React.FC = () => {
     authError,
     clearAuthError,
   } = useLibraryStore();
+  const { t } = useI18n();
 
   const [submitting, setSubmitting] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -36,7 +38,7 @@ export const LoginPage: React.FC = () => {
     clearAuthError();
     setLocalError(null);
     if (!response.credential) {
-      setLocalError("Google tizimidan token olinmadi. Qaytadan urinib ko'ring.");
+      setLocalError(t('login.googleWidgetFailed'));
       return;
     }
     setSubmitting(true);
@@ -62,29 +64,33 @@ export const LoginPage: React.FC = () => {
       />
 
       {/* Minimal Header */}
-      <header className="relative z-10 mx-auto flex w-full max-w-5xl items-center justify-between px-6 py-5">
-        <div className="flex items-center gap-3">
+      <header className="relative z-10 mx-auto flex w-full max-w-5xl items-center justify-between gap-3 px-4 sm:px-6 py-5">
+        <div className="flex items-center gap-3 min-w-0">
           <img
             src="/logo.png"
-            alt="Shaxsiy Kutubxona"
+            alt={t('app.title')}
             className="h-10 w-10 shrink-0 rounded-xl border border-accent/30 object-cover shadow-sm"
           />
-          <div>
-            <span className="font-serif text-lg font-bold tracking-tight text-primary block leading-none">
-              Shaxsiy Kutubxona
+          <div className="min-w-0">
+            <span className="font-serif text-lg font-bold tracking-tight text-primary block leading-none truncate">
+              {t('app.title')}
             </span>
-            <span className="text-[11px] text-muted">Mutolaa va tafakkur maskani</span>
+            <span className="text-[11px] text-muted truncate block">{t('app.subtitle')}</span>
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={toggleTheme}
-          aria-label={theme === 'dark' ? "Kunduzgi rejimga o'tish" : "Tungi rejimga o'tish"}
-          className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface text-muted transition hover:border-accent/50 hover:text-accent"
-        >
-          {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <LanguageSwitcher />
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={theme === 'dark' ? t('common.themeLight') : t('common.themeDark')}
+            title={theme === 'dark' ? t('common.themeLight') : t('common.themeDark')}
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-line bg-surface text-muted transition hover:border-accent/50 hover:text-accent"
+          >
+            {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </button>
+        </div>
       </header>
 
       {/* Main Centered Editorial Card */}
@@ -93,19 +99,18 @@ export const LoginPage: React.FC = () => {
           <div className="text-center">
             <img
               src="/logo.png"
-              alt="Shaxsiy Kutubxona"
+              alt={t('app.title')}
               className="mx-auto mb-5 h-16 w-16 rounded-2xl border border-accent/35 object-cover shadow-lg"
             />
 
             <p className="text-xs font-semibold uppercase tracking-widest text-accent">
-              Shaxsiy mutolaa kabineti
+              {t('login.kicker')}
             </p>
             <h1 className="mt-2 font-serif text-2xl sm:text-3xl font-bold text-primary">
-              Google orqali kirish
+              {t('login.title')}
             </h1>
             <p className="mt-2.5 text-sm text-muted leading-relaxed">
-              Kitob javonlaringiz, kunlik mutolaa statistikangiz va sevimli iqtiboslaringiz
-              bulutda xavfsiz saqlanadi.
+              {t('login.subtitle')}
             </p>
           </div>
 
@@ -113,7 +118,7 @@ export const LoginPage: React.FC = () => {
           <div className="mt-6 flex items-center gap-2.5 rounded-xl border border-accent/30 bg-accent/10 px-4 py-3 text-xs sm:text-sm text-primary">
             <ShieldCheck className="h-4 w-4 shrink-0 text-accent" />
             <span className="font-medium">
-              Faqat tasdiqlangan Gmail hisobi orqali kiriladi
+              {t('login.gmailOnlyNotice')}
             </span>
           </div>
 
@@ -133,15 +138,13 @@ export const LoginPage: React.FC = () => {
             {submitting ? (
               <div className="flex items-center justify-center gap-2 rounded-xl border border-line bg-elevated px-5 py-3 text-sm font-medium text-primary w-full">
                 <Loader2 className="h-4 w-4 animate-spin text-accent" />
-                <span>Tekshirilmoqda...</span>
+                <span>{t('login.verifying')}</span>
               </div>
             ) : isGoogleConfigured ? (
               <div className="flex justify-center w-full">
                 <GoogleLogin
                   onSuccess={(res) => void handleGoogleSuccess(res)}
-                  onError={() =>
-                    setLocalError("Google orqali kirish bekor qilindi yoki xatolik yuz berdi.")
-                  }
+                  onError={() => setLocalError(t('login.googleWidgetFailed'))}
                   theme={theme === 'dark' ? 'filled_black' : 'outline'}
                   size="large"
                   shape="pill"
@@ -152,13 +155,17 @@ export const LoginPage: React.FC = () => {
             ) : (
               <div className="w-full rounded-xl border border-amber-500/35 bg-amber-500/10 p-4 text-xs text-muted space-y-1.5">
                 <p className="font-semibold text-primary">
-                  Google OAuth Client ID hali sozlanmagan
+                  {t('login.oauthMissingTitle')}
                 </p>
                 <p className="leading-relaxed">
-                  Google bilan kirishni faollashtirish uchun <code className="text-accent">.env</code>{' '}
-                  fayliga <code className="text-accent">VITE_GOOGLE_CLIENT_ID</code> va{' '}
-                  <code className="text-accent">backend/.env</code> fayliga{' '}
-                  <code className="text-accent">GOOGLE_CLIENT_ID</code> qiymatini kiriting.
+                  {t('login.oauthMissingBodyPrefix')}
+                  <code className="text-accent">.env</code>
+                  {t('login.oauthMissingBodyMid')}
+                  <code className="text-accent">VITE_GOOGLE_CLIENT_ID</code>
+                  {t('login.oauthMissingBodyAnd')}
+                  <code className="text-accent">backend/.env</code>:{' '}
+                  <code className="text-accent">GOOGLE_CLIENT_ID</code>
+                  {t('login.oauthMissingBodySuffix')}
                 </p>
               </div>
             )}
@@ -168,25 +175,25 @@ export const LoginPage: React.FC = () => {
           <div className="mt-7 pt-5 border-t border-line grid grid-cols-3 gap-3 text-center text-[11px] text-muted">
             <div className="rounded-xl bg-elevated/60 p-2.5">
               <Sparkles className="h-3.5 w-3.5 text-accent mx-auto mb-1" />
-              <span className="font-medium text-primary block">4 ta javon</span>
-              Reja va arxiv
+              <span className="font-medium text-primary block">{t('login.feat1Title')}</span>
+              {t('login.feat1Sub')}
             </div>
             <div className="rounded-xl bg-elevated/60 p-2.5">
               <BookOpen className="h-3.5 w-3.5 text-secondary mx-auto mb-1" />
-              <span className="font-medium text-primary block">Kunlik sur&apos;at</span>
-              Streak va grafik
+              <span className="font-medium text-primary block">{t('login.feat2Title')}</span>
+              {t('login.feat2Sub')}
             </div>
             <div className="rounded-xl bg-elevated/60 p-2.5">
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-500 mx-auto mb-1" />
-              <span className="font-medium text-primary block">HttpOnly</span>
-              Xavfsiz sessiya
+              <span className="font-medium text-primary block">{t('login.feat3Title')}</span>
+              {t('login.feat3Sub')}
             </div>
           </div>
         </div>
       </main>
 
       <footer className="relative z-10 py-4 text-center text-xs text-muted">
-        Shaxsiy Kutubxona · Bulutli mutolaa kundaligi
+        {t('login.footer')}
       </footer>
     </div>
   );

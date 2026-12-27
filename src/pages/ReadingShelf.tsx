@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { BookOpen, CalendarRange, Clock, Plus } from 'lucide-react';
 import { ActiveView, Book, BookTrack } from '../types/book';
 import { useLibraryStore } from '../hooks/useLibraryStore';
+import { formatNumber, useI18n } from '../i18n/I18nContext';
 import { BookCard } from '../components/BookCard';
 
 interface ReadingShelfProps {
@@ -19,7 +20,8 @@ export const ReadingShelf: React.FC<ReadingShelfProps> = ({
   onOpenAddBook,
   onNavigate,
 }) => {
-  const { books, dailyGoal, logPages } = useLibraryStore();
+  const { books, dailyGoal, todayPages, logPages } = useLibraryStore();
+  const { lang, t } = useI18n();
   const [trackFilter, setTrackFilter] = useState<'all' | BookTrack>('all');
 
   const readingBooks = useMemo(
@@ -49,28 +51,27 @@ export const ReadingShelf: React.FC<ReadingShelfProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-semibold uppercase tracking-widest text-accent">
-            Faol mutolaa javoni
+            {t('reading.kicker')}
           </p>
           <h2 className="mt-1 font-serif text-2xl sm:text-3xl font-bold text-primary">
-            Hozir o&apos;qiyotganlarim
+            {t('reading.title')}
           </h2>
           <p className="mt-1 text-sm text-muted">
-            Kunlik kamida <span className="font-semibold text-primary tabular-nums">{dailyGoal} bet</span>{' '}
-            o&apos;qib, mutolaa intizomini davom ettiring.
+            {t('reading.subtitle', { goal: dailyGoal, today: todayPages })}
           </p>
         </div>
 
         <div className="inline-flex rounded-xl border border-line bg-surface p-1 text-xs self-start sm:self-auto">
           {(
             [
-              { id: 'all', label: `Barchasi (${readingBooks.length})` },
+              { id: 'all', label: `${t('common.all')} (${readingBooks.length})` },
               {
                 id: 'main',
-                label: `Asosiy (${readingBooks.filter((b) => b.track === 'main').length})`,
+                label: `${t('track.main')} (${readingBooks.filter((b) => b.track === 'main').length})`,
               },
               {
                 id: 'parallel',
-                label: `Parallel (${readingBooks.filter((b) => b.track === 'parallel').length})`,
+                label: `${t('track.parallel')} (${readingBooks.filter((b) => b.track === 'parallel').length})`,
               },
             ] as const
           ).map((tab) => (
@@ -97,9 +98,9 @@ export const ReadingShelf: React.FC<ReadingShelfProps> = ({
             <BookOpen className="h-5 w-5" />
           </div>
           <div>
-            <p className="text-xs text-muted">Faol kitoblar</p>
+            <p className="text-xs text-muted">{t('reading.title')}</p>
             <p className="font-serif text-xl font-bold text-primary tabular-nums">
-              {readingBooks.length} ta
+              {t('common.booksCount', { count: readingBooks.length })}
             </p>
           </div>
         </div>
@@ -109,9 +110,9 @@ export const ReadingShelf: React.FC<ReadingShelfProps> = ({
             <CalendarRange className="h-5 w-5" />
           </div>
           <div>
-            <p className="text-xs text-muted">Qolgan betlar</p>
+            <p className="text-xs text-muted">{t('logModal.remainingPages', { pages: '' }).replace(/[:\s]+$/, '')}</p>
             <p className="font-serif text-xl font-bold text-primary tabular-nums">
-              {summary.remainingPages.toLocaleString('ru-RU')} bet
+              {t('common.pages', { count: formatNumber(summary.remainingPages, lang) })}
             </p>
           </div>
         </div>
@@ -121,9 +122,9 @@ export const ReadingShelf: React.FC<ReadingShelfProps> = ({
             <Clock className="h-5 w-5" />
           </div>
           <div>
-            <p className="text-xs text-muted">Taxminiy yakunlash</p>
+            <p className="text-xs text-muted">{t('plan.quarterEstDays', { goal: dailyGoal }).replace(/:$/, '')}</p>
             <p className="font-serif text-xl font-bold text-primary tabular-nums">
-              ~{summary.estimatedDays} kun
+              {t('card.estDays', { days: summary.estimatedDays })}
             </p>
           </div>
         </div>
@@ -151,12 +152,10 @@ export const ReadingShelf: React.FC<ReadingShelfProps> = ({
             <BookOpen className="h-6 w-6" />
           </div>
           <h3 className="font-serif text-xl font-bold text-primary">
-            {trackFilter === 'all'
-              ? "Hozircha o'qilayotgan kitob yo'q"
-              : "Ushbu yo'nalishda faol kitob topilmadi"}
+            {t('reading.emptyTitle')}
           </h3>
           <p className="mt-1.5 text-sm text-muted max-w-md mx-auto">
-            1 yillik rejangizdan keyingi kitobni boshlang yoki kutubxonaga yangi asar qo&apos;shing.
+            {t('reading.emptyBody')}
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
             <button
@@ -164,7 +163,7 @@ export const ReadingShelf: React.FC<ReadingShelfProps> = ({
               onClick={() => onNavigate('want_to_read')}
               className="rounded-xl border border-line bg-elevated px-4 py-2.5 text-sm font-semibold text-primary transition hover:border-accent hover:text-accent"
             >
-              Yillik rejadan tanlash
+              {t('reading.emptyPickPlan')}
             </button>
             <button
               type="button"
@@ -172,7 +171,7 @@ export const ReadingShelf: React.FC<ReadingShelfProps> = ({
               className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-stone-950 transition hover:bg-accentHover"
             >
               <Plus className="h-4 w-4" />
-              Yangi kitob qo&apos;shish
+              {t('reading.emptyAddNew')}
             </button>
           </div>
         </div>

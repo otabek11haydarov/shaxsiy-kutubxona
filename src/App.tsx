@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useContext, useMemo, useState } from 'react';
 import { BookOpen, Library, Loader2, Sparkles } from 'lucide-react';
 import { ActiveView, Book, BookStatus, ReserveCategory } from './types/book';
 import { LibraryProvider, useLibraryStore } from './hooks/useLibraryStore';
+import { I18nContext, I18nProvider, useI18n } from './i18n/I18nContext';
 import { Layout } from './components/Layout';
 import { AnalyticsDashboard } from './components/AnalyticsDashboard';
 import { BookModal } from './components/BookModal';
@@ -37,6 +38,8 @@ const AppShell: React.FC = () => {
     toggleRereadOnPaper,
   } = useLibraryStore();
 
+  const { t } = useI18n();
+
   const [activeView, setActiveView] = useState<ActiveView>('dashboard');
   const [selectedBookId, setSelectedBookId] = useState<string | null>(null);
 
@@ -64,12 +67,12 @@ const AppShell: React.FC = () => {
       <div className="min-h-screen bg-app text-primary flex flex-col items-center justify-center gap-3">
         <img
           src="/logo.png"
-          alt="Shaxsiy Kutubxona"
+          alt={t('app.title')}
           className="h-14 w-14 rounded-2xl border border-accent/30 object-cover shadow-md"
         />
         <div className="flex items-center gap-2 text-sm text-muted">
           <Loader2 className="h-4 w-4 animate-spin text-accent" />
-          <span>Shaxsiy kutubxona yuklanmoqda...</span>
+          <span>{t('app.loadingSession')}</span>
         </div>
       </div>
     );
@@ -123,26 +126,24 @@ const AppShell: React.FC = () => {
       {shelfLoading && books.length === 0 ? (
         <div className="flex min-h-[50vh] flex-col items-center justify-center gap-3 text-muted">
           <Loader2 className="h-6 w-6 animate-spin text-accent" />
-          <p className="text-sm">Javonlaringiz yuklanmoqda...</p>
+          <p className="text-sm">{t('app.loadingHint')}</p>
         </div>
       ) : showOnboarding ? (
         <section
-          aria-label="Yangi javonni boshlash"
+          aria-label={t('onboarding.kicker')}
           className="mx-auto my-8 max-w-2xl rounded-3xl border border-line bg-surface p-7 sm:p-10 shadow-xl"
         >
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-accent/15 border border-accent/30 text-accent mb-5">
             <Sparkles className="h-6 w-6" />
           </div>
           <p className="text-xs font-semibold uppercase tracking-widest text-accent">
-            Xush kelibsiz, {user.full_name}
+            {t('onboarding.kicker')}
           </p>
           <h2 className="mt-1.5 font-serif text-2xl sm:text-3xl font-bold text-primary">
-            Shaxsiy kutubxonangizni qanday boshlaysiz?
+            {t('onboarding.welcome', { name: user.full_name })}
           </h2>
           <p className="mt-2.5 text-sm text-muted leading-relaxed">
-            Hozircha javoningizda kitoblar yo&apos;q. Noldan o&apos;z kitoblaringizni kiritishingiz
-            yoki tayyor 1 yillik 81 ta kitoblik boshlang&apos;ich mutolaa rejasini bir bosishda
-            hisobingizga yuklab olishingiz mumkin.
+            {t('onboarding.description')}
           </p>
 
           <div className="mt-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -156,11 +157,10 @@ const AppShell: React.FC = () => {
                 <BookOpen className="h-5 w-5" />
               </div>
               <span className="font-serif text-base font-bold text-primary">
-                O&apos;z javonimni noldan boshlash
+                {t('onboarding.startFreshTitle')}
               </span>
               <span className="mt-1 text-xs text-muted leading-relaxed">
-                Bo&apos;sh javon bilan boshlab, global katalogdan o&apos;zingiz istagan kitoblarni
-                qo&apos;shing.
+                {t('onboarding.startFreshDesc')}
               </span>
             </button>
 
@@ -178,13 +178,10 @@ const AppShell: React.FC = () => {
                 )}
               </div>
               <span className="font-serif text-base font-bold text-primary">
-                {importingStarter
-                  ? 'Yuklanmoqda...'
-                  : "81 ta boshlang'ich reja kitoblarini yuklash"}
+                {importingStarter ? t('onboarding.importing') : t('onboarding.import81Title')}
               </span>
               <span className="mt-1 text-xs text-muted leading-relaxed">
-                Tayyor choraklik mutolaa rejasi, arxiv va zaxira javonini bir bosishda
-                hisobingizga ko&apos;chiring.
+                {t('onboarding.import81Desc')}
               </span>
             </button>
           </div>
@@ -284,9 +281,11 @@ const AppShell: React.FC = () => {
 };
 
 export default function App() {
-  return (
+  const existingI18n = useContext(I18nContext);
+  const content = (
     <LibraryProvider>
       <AppShell />
     </LibraryProvider>
   );
+  return existingI18n ? content : <I18nProvider>{content}</I18nProvider>;
 }

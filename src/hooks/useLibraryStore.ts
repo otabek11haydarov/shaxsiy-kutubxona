@@ -37,7 +37,6 @@ import {
   BookTrack,
   CompleteBookPayload,
   NewBookInput,
-  QUARTER_LABELS,
   QUARTER_ORDER,
   Quarter,
   ReadingLog,
@@ -47,6 +46,7 @@ import {
   addDaysToDateString,
   getLocalDateString,
 } from '../types/book';
+import { useI18n } from '../i18n/I18nContext';
 
 const DEFAULT_DAILY_GOAL = 20;
 
@@ -295,6 +295,7 @@ function mapBookToBulkImportItem(book: Partial<Book>, fallbackIndex: number): Bu
 }
 
 export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { t } = useI18n();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -494,11 +495,11 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setReadingLogs([]);
       setAnalyticsSummary(null);
       setOnboardingDismissed(false);
-      setAuthError("Sessiya muddati tugadi. Iltimos, Google orqali qayta kiring.");
+      setAuthError(t('toast.sessionExpired'));
     };
     window.addEventListener(AUTH_UNAUTHORIZED_EVENT, handleUnauthorized);
     return () => window.removeEventListener(AUTH_UNAUTHORIZED_EVENT, handleUnauthorized);
-  }, []);
+  }, [t]);
 
   const clearAuthError = useCallback(() => {
     setAuthError(null);
@@ -512,16 +513,14 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setUser(loggedInUser);
         setOnboardingDismissed(false);
         await loadUserLibrary();
-        pushToast(`Xush kelibsiz, ${loggedInUser.full_name}!`, 'success');
+        pushToast(t('toast.welcomeUser', { name: loggedInUser.full_name }), 'success');
       } catch (err) {
         const msg =
-          err instanceof ApiError
-            ? err.detail
-            : "Google orqali kirishda kutilmagan xatolik yuz berdi.";
+          err instanceof ApiError ? err.detail : t('toast.googleSignInError');
         setAuthError(msg);
       }
     },
-    [loadUserLibrary, pushToast]
+    [loadUserLibrary, pushToast, t]
   );
 
   const logout = useCallback(async () => {
@@ -536,13 +535,13 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setAnalyticsSummary(null);
     setOnboardingDismissed(false);
     setAuthError(null);
-    pushToast("Tizimdan muvaffaqiyatli chiqdingiz.", 'info');
-  }, [pushToast]);
+    pushToast(t('toast.signedOut'), 'info');
+  }, [pushToast, t]);
 
   const startEmptyShelf = useCallback(() => {
     setOnboardingDismissed(true);
-    pushToast("Bo'sh shaxsiy javoningiz tayyor! Istalgan kitobni qo'shishingiz mumkin.", 'info');
-  }, [pushToast]);
+    pushToast(t('onboarding.startFreshDesc'), 'info');
+  }, [pushToast, t]);
 
   const importStarterPlan = useCallback(async () => {
     setImportingStarter(true);
@@ -557,19 +556,19 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       broadcastChange();
       void silentSync(true);
       pushToast(
-        `${result.importedCount} ta boshlang'ich reja kitobi javoningizga yuklandi!`,
+        result.importedCount > 0
+          ? t('toast.starterImported', { count: result.importedCount })
+          : t('toast.starterAllExist'),
         'success'
       );
     } catch (err) {
       const msg =
-        err instanceof ApiError
-          ? err.detail
-          : "Boshlang'ich reja kitoblarini yuklashda xatolik yuz berdi.";
+        err instanceof ApiError ? err.detail : t('toast.starterImportError');
       pushToast(msg, 'error');
     } finally {
       setImportingStarter(false);
     }
-  }, [books, broadcastChange, silentSync, pushToast]);
+  }, [books, broadcastChange, silentSync, pushToast, t]);
 
   const todayPages = useMemo(() => {
     if (analyticsSummary) {
@@ -616,17 +615,17 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const updatedUser = await updateUserDailyGoal(clamped);
         setUser(updatedUser);
         void refreshAnalytics();
-        pushToast(`Kunlik maqsad ${clamped} bet qilib belgilandi.`, 'info');
+        pushToast(t('toast.goalUpdated', { goal: clamped }), 'info');
       } catch (err) {
         if (!(err instanceof ApiError && err.status === 401)) {
           setUser(prevUser);
           setAnalyticsSummary(prevSummary);
-          const msg = err instanceof ApiError ? err.detail : "Kunlik maqsadni saqlab bo'lmadi.";
+          const msg = err instanceof ApiError ? err.detail : t('toast.goalUpdateError');
           pushToast(msg, 'error');
         }
       }
     },
-    [user, analyticsSummary, pushToast, refreshAnalytics]
+    [user, analyticsSummary, pushToast, refreshAnalytics, t]
   );
 
   const addBook = useCallback(
@@ -695,18 +694,18 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setAnalyticsSummary((prev) => applyBooksMetricsToSummary(prev, nextBooks));
         setOnboardingDismissed(true);
         void refreshAnalytics();
-        pushToast(`"${created.title}" kutubxonaga qo'shildi!`, 'success');
+        pushToast(t('toast.bookAdded', { title: created.title }), 'success');
         return created;
       } catch (err) {
         if (!(err instanceof ApiError && err.status === 401)) {
           const msg =
-            err instanceof ApiError ? err.detail : "Kitobni javonga qo'shishda xatolik yuz berdi.";
+            err instanceof ApiError ? err.detail : t('toast.bookAddError');
           pushToast(msg, 'error');
         }
         return null;
       }
     },
-    [books, pushToast, refreshAnalytics]
+    [books, pushToast, refreshAnalytics, t]
   );
 
   const updateBook = useCallback(
@@ -757,18 +756,18 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setBooks(reconciledBooks);
         setAnalyticsSummary((prev) => applyBooksMetricsToSummary(prev, reconciledBooks));
         void refreshAnalytics();
-        pushToast("Kitob ma'lumotlari saqlandi.", 'success');
+        pushToast(t('toast.bookUpdated', { title: updated.title }), 'success');
       } catch (err) {
         if (!(err instanceof ApiError && err.status === 401)) {
           setBooks(prevBooks);
           setAnalyticsSummary(prevSummary);
           const msg =
-            err instanceof ApiError ? err.detail : "Kitob ma'lumotlarini saqlab bo'lmadi.";
+            err instanceof ApiError ? err.detail : t('toast.bookUpdateError');
           pushToast(msg, 'error');
         }
       }
     },
-    [books, analyticsSummary, pushToast, refreshAnalytics]
+    [books, analyticsSummary, pushToast, refreshAnalytics, t]
   );
 
   const deleteBook = useCallback(
@@ -787,18 +786,21 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
       try {
         await deleteShelfBook(bookId);
         void refreshAnalytics();
-        pushToast(target ? `"${target.title}" javondan o'chirildi.` : "Kitob o'chirildi.", 'info');
+        pushToast(
+          t('toast.bookDeleted', { title: target?.title ?? '' }),
+          'info'
+        );
       } catch (err) {
         if (!(err instanceof ApiError && err.status === 401)) {
           setBooks(prevBooks);
           setReadingLogs(prevLogs);
           setAnalyticsSummary(prevSummary);
-          const msg = err instanceof ApiError ? err.detail : "Kitobni o'chirib bo'lmadi.";
+          const msg = err instanceof ApiError ? err.detail : t('toast.bookDeleteError');
           pushToast(msg, 'error');
         }
       }
     },
-    [books, readingLogs, analyticsSummary, pushToast, refreshAnalytics]
+    [books, readingLogs, analyticsSummary, pushToast, refreshAnalytics, t]
   );
 
   const logPages = useCallback(
@@ -918,14 +920,7 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
 
         const metDailyGoalNow = prevTodayTotal < res.daily_goal && res.goal_reached;
-        if (metDailyGoalNow) {
-          pushToast(`${actualAdded} bet qo'shildi! Kunlik maqsad bajarildi.`, 'success');
-        } else {
-          pushToast(
-            `${actualAdded} bet qo'shildi! (Bugun: ${res.today_pages} / ${res.daily_goal} bet)`,
-            'success'
-          );
-        }
+        pushToast(t('toast.pagesLogged', { title: book.title, pages: actualAdded }), 'success');
 
         return {
           added: actualAdded,
@@ -937,13 +932,13 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
           setBooks(prevBooks);
           setReadingLogs(prevLogs);
           setAnalyticsSummary(prevSummary);
-          const msg = err instanceof ApiError ? err.detail : "Betlarni saqlashda xatolik yuz berdi.";
+          const msg = err instanceof ApiError ? err.detail : t('toast.pagesLogError');
           pushToast(msg, 'error');
         }
         return { added: 0, reachedBookEnd: false, metDailyGoalNow: false };
       }
     },
-    [books, readingLogs, analyticsSummary, todayPages, pushToast, refreshAnalytics, broadcastChange]
+    [books, readingLogs, analyticsSummary, todayPages, pushToast, refreshAnalytics, broadcastChange, t]
   );
 
   const completeBook = useCallback(
@@ -1022,22 +1017,19 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setBooks(reconciledBooks);
         setAnalyticsSummary((prev) => applyBooksMetricsToSummary(prev, reconciledBooks));
         void refreshAnalytics();
-        pushToast(
-          `Tabriklaymiz! "${book.title}" o'qilgan kitoblar javoniga o'tkazildi.`,
-          'success'
-        );
+        pushToast(t('toast.bookCompleted', { title: book.title }), 'success');
       } catch (err) {
         if (!(err instanceof ApiError && err.status === 401)) {
           setBooks(prevBooks);
           setReadingLogs(prevLogs);
           setAnalyticsSummary(prevSummary);
           const msg =
-            err instanceof ApiError ? err.detail : "Kitobni yakunlashda xatolik yuz berdi.";
+            err instanceof ApiError ? err.detail : t('toast.bookUpdateError');
           pushToast(msg, 'error');
         }
       }
     },
-    [books, readingLogs, analyticsSummary, pushToast, refreshAnalytics]
+    [books, readingLogs, analyticsSummary, pushToast, refreshAnalytics, t]
   );
 
   const startReading = useCallback(
@@ -1093,17 +1085,17 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setBooks(reconciledBooks);
         setAnalyticsSummary((prev) => applyBooksMetricsToSummary(prev, reconciledBooks));
         void refreshAnalytics();
-        pushToast(`"${book.title}" mutolaasi boshlandi!`, 'success');
+        pushToast(t('toast.bookUpdated', { title: book.title }), 'success');
       } catch (err) {
         if (!(err instanceof ApiError && err.status === 401)) {
           setBooks(prevBooks);
           setAnalyticsSummary(prevSummary);
-          const msg = err instanceof ApiError ? err.detail : "Holatni yangilab bo'lmadi.";
+          const msg = err instanceof ApiError ? err.detail : t('toast.bookUpdateError');
           pushToast(msg, 'error');
         }
       }
     },
-    [books, analyticsSummary, pushToast, refreshAnalytics]
+    [books, analyticsSummary, pushToast, refreshAnalytics, t]
   );
 
   const moveToPlan = useCallback(
@@ -1156,17 +1148,17 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setBooks(reconciledBooks);
         setAnalyticsSummary((prev) => applyBooksMetricsToSummary(prev, reconciledBooks));
         void refreshAnalytics();
-        pushToast(`"${book.title}" ${QUARTER_LABELS[quarter]} rejasiga ko'chirildi.`, 'success');
+        pushToast(t('toast.bookUpdated', { title: book.title }), 'success');
       } catch (err) {
         if (!(err instanceof ApiError && err.status === 401)) {
           setBooks(prevBooks);
           setAnalyticsSummary(prevSummary);
-          const msg = err instanceof ApiError ? err.detail : "Rejaga ko'chirib bo'lmadi.";
+          const msg = err instanceof ApiError ? err.detail : t('toast.bookUpdateError');
           pushToast(msg, 'error');
         }
       }
     },
-    [books, analyticsSummary, pushToast, refreshAnalytics]
+    [books, analyticsSummary, pushToast, refreshAnalytics, t]
   );
 
   const reorderPlanBook = useCallback(
@@ -1236,17 +1228,17 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setBooks(reconciledBooks);
         setAnalyticsSummary((prev) => applyBooksMetricsToSummary(prev, reconciledBooks));
         void refreshAnalytics();
-        pushToast(`Kitob ${QUARTER_LABELS[quarter]}ga ko'chirildi.`, 'info');
+        pushToast(t('toast.bookUpdated', { title: updated.title }), 'info');
       } catch (err) {
         if (!(err instanceof ApiError && err.status === 401)) {
           setBooks(prevBooks);
           setAnalyticsSummary(prevSummary);
-          const msg = err instanceof ApiError ? err.detail : "Chorakni o'zgartirib bo'lmadi.";
+          const msg = err instanceof ApiError ? err.detail : t('toast.bookUpdateError');
           pushToast(msg, 'error');
         }
       }
     },
-    [books, analyticsSummary, pushToast, refreshAnalytics]
+    [books, analyticsSummary, pushToast, refreshAnalytics, t]
   );
 
   const addQuote = useCallback(
@@ -1270,13 +1262,13 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
               : b
           )
         );
-        pushToast("Iqtibos saqlandi.", 'success');
+        pushToast(t('toast.quoteAdded'), 'success');
       } catch (err) {
-        const msg = err instanceof ApiError ? err.detail : "Iqtibosni saqlab bo'lmadi.";
+        const msg = err instanceof ApiError ? err.detail : t('toast.quoteAddError');
         pushToast(msg, 'error');
       }
     },
-    [pushToast]
+    [pushToast, t]
   );
 
   const removeQuote = useCallback(
@@ -1298,13 +1290,13 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
               : b
           )
         );
-        pushToast("Iqtibos o'chirildi.", 'info');
+        pushToast(t('toast.quoteDeleted'), 'info');
       } catch (err) {
-        const msg = err instanceof ApiError ? err.detail : "Iqtibosni o'chirib bo'lmadi.";
+        const msg = err instanceof ApiError ? err.detail : t('toast.quoteDeleteError');
         pushToast(msg, 'error');
       }
     },
-    [books, pushToast]
+    [books, pushToast, t]
   );
 
   const toggleRereadOnPaper = useCallback(
@@ -1321,21 +1313,16 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const updated = await updateShelfBook(bookId, { reread_on_paper: nextVal });
         setBooks((prev) => prev.map((b) => (b.id === bookId ? updated : b)));
         broadcastChange();
-        pushToast(
-          nextVal
-            ? "Qog'ozda qayta o'qish belgisi yoqildi."
-            : "Qog'ozda qayta o'qish belgisi olib tashlandi.",
-          'info'
-        );
+        pushToast(t('toast.bookUpdated', { title: updated.title }), 'info');
       } catch (err) {
         if (!(err instanceof ApiError && err.status === 401)) {
           setBooks(prevBooks);
-          const msg = err instanceof ApiError ? err.detail : "Belgisini yangilab bo'lmadi.";
+          const msg = err instanceof ApiError ? err.detail : t('toast.bookUpdateError');
           pushToast(msg, 'error');
         }
       }
     },
-    [books, broadcastChange, pushToast]
+    [books, broadcastChange, pushToast, t]
   );
 
   const exportBackupJson = useCallback(() => {
@@ -1359,8 +1346,8 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-    pushToast("Ma'lumotlar JSON zaxira fayli sifatida yuklab olindi.", 'success');
-  }, [books, readingLogs, dailyGoal, theme, pushToast]);
+    pushToast(t('toast.jsonExported'), 'success');
+  }, [books, readingLogs, dailyGoal, theme, pushToast, t]);
 
   const importBackupJson = useCallback(
     async (rawJson: string): Promise<ImportResult> => {
@@ -1370,14 +1357,14 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
           dailyGoal?: number;
         };
         if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.books)) {
-          const error = "Noto'g'ri fayl tuzilmasi: kitoblar ro'yxati topilmadi.";
+          const error = t('backup.invalidFile');
           pushToast(error, 'error');
           return { ok: false, error };
         }
 
         const items = parsed.books.map((b, i) => mapBookToBulkImportItem(b, i));
         if (items.length === 0) {
-          pushToast("Import qilinadigan kitob topilmadi.", 'info');
+          pushToast(t('toast.starterAllExist'), 'info');
           return { ok: true };
         }
 
@@ -1394,21 +1381,16 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setOnboardingDismissed(true);
         broadcastChange();
         void silentSync(true);
-        pushToast(
-          `Zaxira nusxa yuklandi: ${res.importedCount} ta yangi kitob qo'shildi (${res.skippedCount} tasi allaqachon mavjud edi).`,
-          'success'
-        );
+        pushToast(t('toast.jsonImported', { count: res.importedCount }), 'success');
         return { ok: true };
       } catch (err) {
         const error =
-          err instanceof ApiError
-            ? err.detail
-            : "JSON faylni o'qishda xatolik yuz berdi. Fayl buzilmaganligini tekshiring.";
+          err instanceof ApiError ? err.detail : t('backup.invalidFile');
         pushToast(error, 'error');
         return { ok: false, error };
       }
     },
-    [books, broadcastChange, silentSync, pushToast]
+    [books, broadcastChange, silentSync, pushToast, t]
   );
 
   const resetToSeedData = useCallback(async () => {
