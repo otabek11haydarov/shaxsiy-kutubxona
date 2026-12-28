@@ -457,25 +457,13 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* (a) 14-Day Daily Pages Bar Chart */}
         <div className="lg:col-span-7 min-w-0 rounded-2xl border border-line bg-surface p-5 sm:p-6">
-          <div className="flex flex-wrap items-start justify-between gap-2 mb-5">
-            <div>
-              <h3 className="font-serif text-lg font-bold text-primary">
-                {t('dashboard.chart14Title')}
-              </h3>
-              <p className="text-xs text-muted mt-0.5">
-                {t('dashboard.chart14Sub', { goal: dailyGoal })}
-              </p>
-            </div>
-            <div className="flex items-center gap-3 text-[11px] text-muted">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-sm bg-accent" />
-                {t('dashboard.chartLegendGoalMet')}
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-sm bg-secondary" />
-                {t('dashboard.chartLegendRead')}
-              </span>
-            </div>
+          <div className="mb-5">
+            <h3 className="font-serif text-lg font-bold text-primary">
+              {t('dashboard.chart14Title')}
+            </h3>
+            <p className="text-xs text-muted mt-0.5">
+              {t('dashboard.chart14Sub', { goal: dailyGoal })}
+            </p>
           </div>
 
           <div className="w-full min-w-0">
@@ -514,19 +502,6 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
                     );
                   }}
                 />
-                <ReferenceLine
-                  y={dailyGoal}
-                  stroke={accentFill}
-                  strokeDasharray="5 5"
-                  strokeWidth={1.5}
-                  label={{
-                    value: t('dashboard.chartGoalLine', { goal: dailyGoal }),
-                    position: 'insideTopRight',
-                    fill: accentFill,
-                    fontSize: 11,
-                    fontWeight: 600,
-                  }}
-                />
                 <Bar dataKey="pages" radius={[6, 6, 0, 0]} maxBarSize={32}>
                   {dailyChartData.map((entry) => (
                     <Cell
@@ -541,8 +516,50 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
                     />
                   ))}
                 </Bar>
+                <ReferenceLine
+                  y={dailyGoal}
+                  stroke={isDark ? '#151821' : '#FFFFFF'}
+                  strokeWidth={3.5}
+                  ifOverflow="extendDomain"
+                />
+                <ReferenceLine
+                  y={dailyGoal}
+                  stroke={accentFill}
+                  strokeDasharray="6 4"
+                  strokeWidth={2}
+                  ifOverflow="extendDomain"
+                />
               </BarChart>
             </ResponsiveContainer>
+          </div>
+
+          {/* Bottom Legend explaining limit line, bars, and grid scale */}
+          <div
+            aria-label="Chart legend"
+            className="mt-4 pt-3.5 border-t border-line flex flex-wrap items-center justify-center sm:justify-start gap-x-5 gap-y-2 text-xs text-muted"
+          >
+            <span className="inline-flex items-center gap-2 font-medium text-primary">
+              <span
+                aria-hidden="true"
+                className="inline-block w-6 border-t-2 border-dashed border-accent shrink-0"
+              />
+              {t('dashboard.chartLegendGoalLimit', { goal: dailyGoal })}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span aria-hidden="true" className="h-2.5 w-2.5 rounded-sm bg-accent shrink-0" />
+              {t('dashboard.chartLegendGoalMetRange', { goal: dailyGoal })}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span aria-hidden="true" className="h-2.5 w-2.5 rounded-sm bg-secondary shrink-0" />
+              {t('dashboard.chartLegendBelowGoal', { goal: dailyGoal })}
+            </span>
+            <span className="inline-flex items-center gap-2">
+              <span
+                aria-hidden="true"
+                className="inline-block w-5 border-t border-dashed border-muted/60 shrink-0"
+              />
+              {t('dashboard.chartLegendGridLine')}
+            </span>
           </div>
         </div>
 
