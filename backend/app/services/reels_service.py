@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any, Literal
@@ -16,7 +18,7 @@ from app.core.config import get_settings
 # Brand palette: Warm Editorial Obsidian & Amber-Orange
 CANVAS_WIDTH = 1080
 CANVAS_HEIGHT = 1920
-VIDEO_FPS = 30
+VIDEO_FPS = 24
 
 OBSIDIAN_BG = (20, 13, 8)  # #140D08
 AMBER_ORANGE = (242, 123, 53)  # #F27B35
@@ -26,6 +28,7 @@ MUTED_BRONZE = (196, 172, 148)
 
 MAX_REEL_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB
 
+_RENDER_SEMAPHORE = threading.Semaphore(1)
 _reels_supabase_client: Client | None = None
 _reels_bucket_verified: bool = False
 
@@ -149,20 +152,26 @@ def _compose_reel_assets(
     clean_title = book_title.strip()
     clean_author = author.strip()
 
-    # 1. Background image: cover-fit 1080x1920, softly blurred + dark obsidian tint + warm glow
+    # 1. Background image: downscale immediately to cap RAM on large 12MP+ photos,
+    # then cover-fit 1080x1920, softly blur + dark obsidian tint + warm glow
     with Image.open(image_path) as raw_img:
-        img = ImageOps.exif_transpose(raw_img).convert("RGB")
+        im = ImageOps.exif_transpose(raw_img)
+        im.thumbnail((1080, 1440), Image.Resampling.LANCZOS)
+        img = im.convert("RGB")
+        del im
         bg = ImageOps.fit(
             img,
             (CANVAS_WIDTH, CANVAS_HEIGHT),
             method=Image.Resampling.LANCZOS,
             centering=(0.5, 0.5),
         )
+        del img
     bg = bg.filter(ImageFilter.GaussianBlur(radius=14)).convert("RGBA")
 
     # Dark obsidian veil so book page texture remains atmospheric with high text contrast
     obsidian_veil = Image.new("RGBA", (CANVAS_WIDTH, CANVAS_HEIGHT), (*OBSIDIAN_BG, 212))
     bg = Image.alpha_composite(bg, obsidian_veil)
+    del obsidian_veil
 
     # Subtle warm amber radial glow behind center card
     glow = Image.new("RGBA", (CANVAS_WIDTH, CANVAS_HEIGHT), (0, 0, 0, 0))
@@ -177,9 +186,11 @@ def _compose_reel_assets(
     )
     glow = glow.filter(ImageFilter.GaussianBlur(radius=110))
     bg = Image.alpha_composite(bg, glow)
+    del glow_draw, glow
 
     bg_path = work_dir / "bg_source.png"
     bg.convert("RGB").save(bg_path, format="PNG")
+    del bg
 
     # 2. Main Quote Overlay (transparent RGBA): Quote + «Book Title» (NO page number!)
     main_overlay = Image.new("RGBA", (CANVAS_WIDTH, CANVAS_HEIGHT), (0, 0, 0, 0))
@@ -281,6 +292,7 @@ def _compose_reel_assets(
 
     main_overlay_path = work_dir / "overlay_main.png"
     main_overlay.save(main_overlay_path, format="PNG")
+    del draw, main_overlay
 
     # 3. Closing Card Overlay (last ~2.3s): «Book Title» + Author (NO page number!)
     outro_overlay = Image.new("RGBA", (CANVAS_WIDTH, CANVAS_HEIGHT), (0, 0, 0, 0))
@@ -330,6 +342,8 @@ def _compose_reel_assets(
 
     outro_overlay_path = work_dir / "overlay_outro.png"
     outro_overlay.save(outro_overlay_path, format="PNG")
+    del odraw, outro_overlay
+    gc.collect()
 
     return bg_path, main_overlay_path, outro_overlay_path
 
@@ -347,6 +361,7 @@ def render_book_reel(
 ) -> Path:
     """
     Render a 9:16 vertical (1080x1920) Instagram Reel MP4 using Pillow + FFmpeg.
+    Optimized for 512MB RAM containers (single-threaded x264, 24 FPS, semaphore-guarded).
     Runs synchronously (invoke inside asyncio.to_thread / BackgroundTasks).
     """
     ffmpeg_bin = shutil.which("ffmpeg")
@@ -360,135 +375,142 @@ def render_book_reel(
     outro_dur = min(2.4, max(1.8, dur * 0.23))
     outro_start = max(2.0, dur - outro_dur)
     fade_dur = 0.45
-    total_frames = int(round(dur * VIDEO_FPS))
 
-    work_dir = output_path.parent
-    bg_path, main_overlay_path, outro_overlay_path = _compose_reel_assets(
-        image_path=image_path,
-        work_dir=work_dir,
-        quote=quote,
-        book_title=book_title,
-        author=author,
-    )
+    with _RENDER_SEMAPHORE:
+        gc.collect()
+        try:
+            work_dir = output_path.parent
+            bg_path, main_overlay_path, outro_overlay_path = _compose_reel_assets(
+                image_path=image_path,
+                work_dir=work_dir,
+                quote=quote,
+                book_title=book_title,
+                author=author,
+            )
 
-    # Build FFmpeg filter_complex with subtle Ken-Burns zoom + crossfaded quote/closing cards
-    filter_parts = [
-        (
-            f"[0:v]scale=1160:2062:force_original_aspect_ratio=increase,"
-            f"crop=1160:2062,"
-            f"zoompan=z='min(1.0+0.00045*on,1.12)':"
-            f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
-            f"d={total_frames}:s={CANVAS_WIDTH}x{CANVAS_HEIGHT}:fps={VIDEO_FPS},"
-            f"format=rgba[bg]"
-        ),
-        (
-            f"[1:v]format=rgba,"
-            f"fade=t=in:st=0.25:d={fade_dur}:alpha=1,"
-            f"fade=t=out:st={max(0.8, outro_start - fade_dur):.2f}:d={fade_dur}:alpha=1[main_ov]"
-        ),
-        (
-            f"[2:v]format=rgba,"
-            f"fade=t=in:st={outro_start:.2f}:d={fade_dur}:alpha=1[outro_ov]"
-        ),
-        "[bg][main_ov]overlay=0:0:shortest=1[v1]",
-        (
-            f"[v1][outro_ov]overlay=0:0:shortest=1,"
-            f"fade=t=in:st=0:d=0.40:color=0x140D08,"
-            f"fade=t=out:st={max(0.5, dur - 0.45):.2f}:d=0.45:color=0x140D08,"
-            f"format=yuv420p[vout]"
-        ),
-    ]
+            # Pre-composite flat 1080x1920 scenes once in Pillow so FFmpeg stays low-RAM
+            scene_main_path = work_dir / "scene_main.jpg"
+            scene_outro_path = work_dir / "scene_outro.jpg"
+            with Image.open(bg_path) as bg_im:
+                bg_rgba = bg_im.convert("RGBA")
+            with Image.open(main_overlay_path) as main_im:
+                Image.alpha_composite(bg_rgba, main_im).convert("RGB").save(
+                    scene_main_path, format="JPEG", quality=92
+                )
+            with Image.open(outro_overlay_path) as outro_im:
+                Image.alpha_composite(bg_rgba, outro_im).convert("RGB").save(
+                    scene_outro_path, format="JPEG", quality=92
+                )
+            del bg_rgba
+            gc.collect()
 
-    cmd: list[str] = [
-        ffmpeg_bin,
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-y",
-        "-loop",
-        "1",
-        "-t",
-        f"{dur:.2f}",
-        "-i",
-        str(bg_path),
-        "-loop",
-        "1",
-        "-t",
-        f"{dur:.2f}",
-        "-i",
-        str(main_overlay_path),
-        "-loop",
-        "1",
-        "-t",
-        f"{dur:.2f}",
-        "-i",
-        str(outro_overlay_path),
-    ]
+            # Build low-memory FFmpeg filter_complex (2 flat scenes crossfaded at 24 FPS)
+            filter_parts = [
+                f"[0:v]fps={VIDEO_FPS},format=yuv420p[vmain]",
+                f"[1:v]fps={VIDEO_FPS},format=yuv420p[voutro]",
+                (
+                    f"[vmain][voutro]xfade=transition=fade:"
+                    f"duration={fade_dur:.2f}:offset={max(0.8, outro_start - fade_dur):.2f},"
+                    f"fade=t=in:st=0:d=0.40:color=0x140D08,"
+                    f"fade=t=out:st={max(0.5, dur - 0.45):.2f}:d=0.45:color=0x140D08,"
+                    f"format=yuv420p[vout]"
+                ),
+            ]
 
-    if music_path is not None and music_path.is_file():
-        cmd.extend(["-ss", f"{start_sec:.2f}", "-t", f"{dur:.2f}", "-i", str(music_path)])
-        audio_fade_out = max(0.5, dur - 1.0)
-        filter_parts.append(
-            f"[3:a]apad=whole_dur={dur:.2f},"
-            f"afade=t=in:st=0:d=0.6,"
-            f"afade=t=out:st={audio_fade_out:.2f}:d=1.0,"
-            f"atrim=duration={dur:.2f}[aout]"
-        )
-    else:
-        cmd.extend(
-            [
-                "-f",
-                "lavfi",
+            cmd: list[str] = [
+                ffmpeg_bin,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-threads",
+                "1",
+                "-filter_threads",
+                "1",
+                "-filter_complex_threads",
+                "1",
+                "-loop",
+                "1",
                 "-t",
                 f"{dur:.2f}",
                 "-i",
-                "anullsrc=channel_layout=stereo:sample_rate=44100",
+                str(scene_main_path),
+                "-loop",
+                "1",
+                "-t",
+                f"{dur:.2f}",
+                "-i",
+                str(scene_outro_path),
             ]
-        )
-        filter_parts.append(f"[3:a]atrim=duration={dur:.2f}[aout]")
 
-    cmd.extend(
-        [
-            "-filter_complex",
-            ";".join(filter_parts),
-            "-map",
-            "[vout]",
-            "-map",
-            "[aout]",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-threads",
-            "2",
-            "-crf",
-            "22",
-            "-pix_fmt",
-            "yuv420p",
-            "-r",
-            str(VIDEO_FPS),
-            "-movflags",
-            "+faststart",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-ar",
-            "44100",
-            "-ac",
-            "2",
-            "-t",
-            f"{dur:.2f}",
-            str(output_path),
-        ]
-    )
+            if music_path is not None and music_path.is_file():
+                cmd.extend(["-threads", "1", "-ss", f"{start_sec:.2f}", "-t", f"{dur:.2f}", "-i", str(music_path)])
+                audio_fade_out = max(0.5, dur - 1.0)
+                filter_parts.append(
+                    f"[2:a]apad=whole_dur={dur:.2f},"
+                    f"afade=t=in:st=0:d=0.6,"
+                    f"afade=t=out:st={audio_fade_out:.2f}:d=1.0,"
+                    f"atrim=duration={dur:.2f}[aout]"
+                )
+            else:
+                cmd.extend(
+                    [
+                        "-f",
+                        "lavfi",
+                        "-t",
+                        f"{dur:.2f}",
+                        "-i",
+                        "anullsrc=channel_layout=stereo:sample_rate=44100",
+                    ]
+                )
+                filter_parts.append(f"[2:a]atrim=duration={dur:.2f}[aout]")
 
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if proc.returncode != 0 or not output_path.is_file():
-        err_tail = (proc.stderr or proc.stdout or "FFmpeg encoding failed").strip()[-800:]
-        raise RuntimeError(f"FFmpeg video generatsiya xatoligi: {err_tail}")
+            cmd.extend(
+                [
+                    "-filter_complex",
+                    ";".join(filter_parts),
+                    "-map",
+                    "[vout]",
+                    "-map",
+                    "[aout]",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-crf",
+                    "23",
+                    "-threads",
+                    "1",
+                    "-x264-params",
+                    "rc-lookahead=10:ref=1:bframes=0",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-r",
+                    str(VIDEO_FPS),
+                    "-movflags",
+                    "+faststart",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "192k",
+                    "-ar",
+                    "44100",
+                    "-ac",
+                    "2",
+                    "-t",
+                    f"{dur:.2f}",
+                    str(output_path),
+                ]
+            )
 
-    return output_path
+            proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            if proc.returncode != 0 or not output_path.is_file():
+                err_tail = (proc.stderr or proc.stdout or "FFmpeg encoding failed").strip()[-800:]
+                raise RuntimeError(f"FFmpeg video generatsiya xatoligi: {err_tail}")
+
+            return output_path
+        finally:
+            gc.collect()
 
 
 def _get_reels_supabase_client() -> Client:
@@ -545,13 +567,12 @@ def upload_to_supabase_storage(video_path: Path, object_name: str) -> str:
     client = _get_reels_supabase_client()
     storage_bucket = client.storage.from_(bucket_name)
 
-    data = video_path.read_bytes()
     last_exc: Exception | None = None
     for attempt in range(3):
         try:
             storage_bucket.upload(
                 path=object_name,
-                file=data,
+                file=video_path,
                 file_options={
                     "content-type": "video/mp4",
                     "upsert": "true",

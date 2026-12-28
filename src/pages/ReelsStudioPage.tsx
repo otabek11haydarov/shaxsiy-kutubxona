@@ -5,6 +5,7 @@ import {
   Clapperboard,
   Clock,
   Download,
+  Film,
   ImagePlus,
   Instagram,
   Loader2,
@@ -27,6 +28,7 @@ import {
   fetchReelJobs,
   generateReelJob,
   publishReelJob,
+  uploadReadyReelVideo,
 } from '../services/api';
 
 function buildCaptionTemplate(quote: string, bookTitle: string, author: string): string {
@@ -59,7 +61,16 @@ export const ReelsStudioPage: React.FC = () => {
   const { books, pushToast } = useLibraryStore();
   const { lang, t } = useI18n();
 
-  // Form state
+  // Studio mode: 'upload' (default, zero-FFmpeg) | 'generate' (FFmpeg from page)
+  const [studioMode, setStudioMode] = useState<'upload' | 'generate'>('upload');
+
+  // Upload Ready Video (.mp4) state
+  const [readyVideoFile, setReadyVideoFile] = useState<File | null>(null);
+  const [readyVideoPreviewUrl, setReadyVideoPreviewUrl] = useState<string | null>(null);
+  const [videoDragOver, setVideoDragOver] = useState(false);
+  const [showLocalVideoPreview, setShowLocalVideoPreview] = useState(false);
+
+  // Form state (shared & FFmpeg generate mode)
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
   const [imageDragOver, setImageDragOver] = useState(false);
@@ -84,6 +95,7 @@ export const ReelsStudioPage: React.FC = () => {
   const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
 
+  const videoInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const musicInputRef = useRef<HTMLInputElement | null>(null);
   const prevStatusRef = useRef<ReelJobStatus | null>(null);
@@ -95,7 +107,7 @@ export const ReelsStudioPage: React.FC = () => {
     }
   }, [quote, bookTitle, author, captionTouched]);
 
-  // Revoke object URL on unmount/change
+  // Revoke object URLs on unmount/change
   useEffect(() => {
     return () => {
       if (imagePreviewUrl) {
@@ -103,6 +115,14 @@ export const ReelsStudioPage: React.FC = () => {
       }
     };
   }, [imagePreviewUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (readyVideoPreviewUrl) {
+        URL.revokeObjectURL(readyVideoPreviewUrl);
+      }
+    };
+  }, [readyVideoPreviewUrl]);
 
   const loadJobs = useCallback(async () => {
     setJobsLoading(true);
@@ -179,6 +199,86 @@ export const ReelsStudioPage: React.FC = () => {
       setQuote(selected.notes.trim().slice(0, 260));
     }
     setCaptionTouched(false);
+  };
+
+  const applyVideoFile = (file: File | null | undefined) => {
+    if (!file) return;
+    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+    if (ext !== 'mp4' && file.type !== 'video/mp4') {
+      setFormError(t('reels.errVideoType'));
+      return;
+    }
+    if (file.size > 50 * 1024 * 1024) {
+      setFormError(t('reels.errVideoSize'));
+      return;
+    }
+    setFormError(null);
+    if (readyVideoPreviewUrl) {
+      URL.revokeObjectURL(readyVideoPreviewUrl);
+    }
+    setReadyVideoFile(file);
+    setReadyVideoPreviewUrl(URL.createObjectURL(file));
+    setShowLocalVideoPreview(true);
+    setPublishConfirmOpen(false);
+  };
+
+  const handleUploadSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+
+    if (!readyVideoFile) {
+      setFormError(t('reels.errVideoRequired'));
+      return;
+    }
+
+    const fd = new FormData();
+    fd.append('video', readyVideoFile);
+    fd.append('caption', caption.trim());
+    if (bookTitle.trim()) {
+      fd.append('book_title', bookTitle.trim());
+    }
+    if (author.trim()) {
+      fd.append('author', author.trim());
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await uploadReadyReelVideo(fd);
+      const nowIso = new Date().toISOString();
+      const fallbackTitle =
+        readyVideoFile.name.replace(/\.mp4$/i, '').trim() || 'Tayyor Reel';
+      const resolvedTitle = bookTitle.trim() || fallbackTitle;
+      const resolvedAuthor = author.trim() || 'Shaxsiy Kutubxona';
+      const resolvedCaption = caption.trim();
+
+      const uploadedJob: ReelJobItem = {
+        id: res.job_id,
+        job_id: res.job_id,
+        user_id: null,
+        book_title: resolvedTitle,
+        author: resolvedAuthor,
+        quote: resolvedCaption.slice(0, 300) || resolvedTitle,
+        caption: resolvedCaption,
+        status: res.status,
+        video_url: res.video_url,
+        ig_media_id: null,
+        error_message: null,
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+      prevStatusRef.current = res.status;
+      setShowLocalVideoPreview(false);
+      setActiveJob(uploadedJob);
+      setJobs((prev) => [uploadedJob, ...prev.filter((j) => j.id !== uploadedJob.id)]);
+      setPublishConfirmOpen(false);
+      pushToast(t('reels.toastUploaded'), 'success');
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.detail : t('admin.errGeneric');
+      setFormError(msg);
+      pushToast(msg, 'error');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const applyImageFile = (file: File | null | undefined) => {
@@ -305,6 +405,7 @@ export const ReelsStudioPage: React.FC = () => {
 
   const handleSelectHistoryJob = (job: ReelJobItem) => {
     prevStatusRef.current = job.status;
+    setShowLocalVideoPreview(false);
     setActiveJob(job);
     setPublishConfirmOpen(false);
     if (job.caption) {
@@ -369,11 +470,57 @@ export const ReelsStudioPage: React.FC = () => {
 
       {/* Main 2-Column Studio Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* LEFT COLUMN: Reel Generation Form */}
+        {/* LEFT COLUMN: Mode Switcher + Upload / Generate Form */}
         <form
-          onSubmit={(e) => void handleGenerateSubmit(e)}
+          onSubmit={(e) =>
+            void (studioMode === 'upload' ? handleUploadSubmit(e) : handleGenerateSubmit(e))
+          }
           className="lg:col-span-7 rounded-2xl border border-line bg-surface p-5 sm:p-6 space-y-5"
         >
+          {/* 2-Tab Mode Switcher */}
+          <div
+            role="tablist"
+            aria-label="Reels Studio mode"
+            className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-xl border border-line bg-elevated/60 p-1.5"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={studioMode === 'upload'}
+              onClick={() => {
+                setStudioMode('upload');
+                setFormError(null);
+              }}
+              className={`flex items-center justify-center gap-2 rounded-lg px-3.5 py-2.5 text-xs sm:text-sm font-bold transition ${
+                studioMode === 'upload'
+                  ? 'bg-gradient-to-r from-[#F27B35] to-[#F5B73B] text-[#140D08] shadow-sm'
+                  : 'text-muted hover:text-primary'
+              }`}
+            >
+              <Upload className="h-4 w-4 shrink-0" />
+              <span>{t('reels.tabUpload')}</span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={studioMode === 'generate'}
+              onClick={() => {
+                setStudioMode('generate');
+                setShowLocalVideoPreview(false);
+                setFormError(null);
+              }}
+              className={`flex items-center justify-center gap-2 rounded-lg px-3.5 py-2.5 text-xs sm:text-sm font-bold transition ${
+                studioMode === 'generate'
+                  ? 'bg-gradient-to-r from-[#F27B35] to-[#F5B73B] text-[#140D08] shadow-sm'
+                  : 'text-muted hover:text-primary'
+              }`}
+            >
+              <Sparkles className="h-4 w-4 shrink-0" />
+              <span>{t('reels.tabGenerate')}</span>
+            </button>
+          </div>
+
           {formError && (
             <div
               role="alert"
@@ -409,6 +556,188 @@ export const ReelsStudioPage: React.FC = () => {
               </select>
             </div>
           )}
+
+          {studioMode === 'upload' ? (
+            <>
+              {/* Drag-and-Drop Ready .mp4 Uploader */}
+              <div>
+                <span className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5">
+                  {t('reels.videoFileLabel')}
+                </span>
+                <input
+                  ref={videoInputRef}
+                  type="file"
+                  accept="video/mp4,.mp4"
+                  aria-label={t('reels.videoFileLabel')}
+                  onChange={(e) => {
+                    applyVideoFile(e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                  className="hidden"
+                />
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => videoInputRef.current?.click()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      videoInputRef.current?.click();
+                    }
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setVideoDragOver(true);
+                  }}
+                  onDragLeave={() => setVideoDragOver(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setVideoDragOver(false);
+                    applyVideoFile(e.dataTransfer.files?.[0]);
+                  }}
+                  className={`flex min-h-[144px] cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed p-4 text-center transition ${
+                    videoDragOver
+                      ? 'border-[#F27B35] bg-[#F27B35]/10'
+                      : 'border-line bg-elevated/60 hover:border-[#F27B35]/60'
+                  }`}
+                >
+                  {readyVideoFile ? (
+                    <div className="flex items-center gap-3 w-full text-left">
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#F27B35]/15 text-[#F5B73B]">
+                        <Film className="h-6 w-6" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs sm:text-sm font-semibold text-primary truncate">
+                          {readyVideoFile.name}
+                        </p>
+                        <p className="text-[11px] text-emerald-400 tabular-nums">
+                          {(readyVideoFile.size / (1024 * 1024)).toFixed(2)} MB · MP4
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={t('common.delete')}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (readyVideoPreviewUrl) {
+                            URL.revokeObjectURL(readyVideoPreviewUrl);
+                          }
+                          setReadyVideoFile(null);
+                          setReadyVideoPreviewUrl(null);
+                          setShowLocalVideoPreview(false);
+                        }}
+                        className="rounded-lg p-1.5 text-muted hover:bg-surface hover:text-red-400"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <Film className="h-7 w-7 text-[#F27B35] mb-2" />
+                      <span className="text-xs sm:text-sm text-muted leading-snug">
+                        {t('reels.videoFileHint')}
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {/* Optional Book Title & Author */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor="reels-upload-book-title"
+                    className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
+                  >
+                    {t('reels.optionalBookTitleLabel')}
+                  </label>
+                  <input
+                    id="reels-upload-book-title"
+                    type="text"
+                    maxLength={255}
+                    value={bookTitle}
+                    onChange={(e) => setBookTitle(e.target.value)}
+                    placeholder={t('reels.bookTitlePlaceholder')}
+                    className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary placeholder:text-muted/60 focus:border-[#F27B35] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="reels-upload-author"
+                    className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
+                  >
+                    {t('reels.optionalAuthorLabel')}
+                  </label>
+                  <input
+                    id="reels-upload-author"
+                    type="text"
+                    maxLength={255}
+                    value={author}
+                    onChange={(e) => setAuthor(e.target.value)}
+                    placeholder={t('reels.authorPlaceholder')}
+                    className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary placeholder:text-muted/60 focus:border-[#F27B35] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {/* Caption Editor */}
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label
+                    htmlFor="reels-caption"
+                    className="block text-xs font-semibold uppercase tracking-wide text-muted"
+                  >
+                    {t('reels.captionLabel')}
+                  </label>
+                  {captionTouched && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCaptionTouched(false);
+                        setCaption(buildCaptionTemplate(quote, bookTitle, author));
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#F5B73B] hover:underline"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      {t('reels.captionResetBtn')}
+                    </button>
+                  )}
+                </div>
+                <textarea
+                  id="reels-caption"
+                  rows={4}
+                  maxLength={2200}
+                  value={caption}
+                  onChange={(e) => {
+                    setCaptionTouched(true);
+                    setCaption(e.target.value);
+                  }}
+                  className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-[#F27B35] focus:outline-none resize-y"
+                />
+              </div>
+
+              {/* Primary Upload CTA */}
+              <button
+                type="submit"
+                disabled={submitting || !readyVideoFile}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#F27B35] to-[#F5B73B] px-5 py-3 text-sm font-bold text-[#140D08] shadow-lg transition hover:brightness-105 disabled:opacity-50"
+              >
+                {submitting ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    {t('reels.uploadingBtn')}
+                  </>
+                ) : (
+                  <>
+                    <Upload className="h-4 w-4" />
+                    {t('reels.uploadBtn')}
+                  </>
+                )}
+              </button>
+            </>
+          ) : (
+            <>
 
           {/* Drag-and-Drop Media Uploads */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -742,6 +1071,8 @@ export const ReelsStudioPage: React.FC = () => {
               </>
             )}
           </button>
+            </>
+          )}
         </form>
 
         {/* RIGHT COLUMN: 9:16 Vertical Preview & Instagram Publish */}
@@ -750,7 +1081,11 @@ export const ReelsStudioPage: React.FC = () => {
             <h3 className="font-serif text-lg font-bold text-primary">
               {t('reels.previewTitle')}
             </h3>
-            {activeJob ? (
+            {studioMode === 'upload' && showLocalVideoPreview && readyVideoPreviewUrl ? (
+              <span className="rounded-full border border-[#F27B35]/35 bg-[#F27B35]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#F5B73B]">
+                {t('reels.localPreviewBadge')}
+              </span>
+            ) : activeJob ? (
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${statusBadgeClass(
                   activeJob.status
@@ -772,7 +1107,16 @@ export const ReelsStudioPage: React.FC = () => {
 
           {/* 9:16 Vertical Stage */}
           <div className="mx-auto w-full max-w-[310px] aspect-[9/16] overflow-hidden rounded-3xl border border-[#F27B35]/35 bg-[#140D08] shadow-2xl relative flex flex-col justify-center">
-            {activeJob && (activeJob.status === 'ready' || activeJob.status === 'published') && activeJob.video_url ? (
+            {studioMode === 'upload' && showLocalVideoPreview && readyVideoPreviewUrl ? (
+              <video
+                key={readyVideoPreviewUrl}
+                src={readyVideoPreviewUrl}
+                controls
+                playsInline
+                preload="metadata"
+                className="h-full w-full object-cover"
+              />
+            ) : activeJob && (activeJob.status === 'ready' || activeJob.status === 'published') && activeJob.video_url ? (
               <video
                 key={activeJob.video_url}
                 src={activeJob.video_url}

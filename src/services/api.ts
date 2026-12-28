@@ -1119,6 +1119,12 @@ export interface ReelGenerateResponse {
   status: ReelJobStatus;
 }
 
+export interface ReelUploadResponse {
+  job_id: string;
+  status: ReelJobStatus;
+  video_url: string;
+}
+
 export interface ReelPublishResponse {
   status: ReelJobStatus;
   ig_media_id: string;
@@ -1142,6 +1148,20 @@ async function reelsApiFetch(path: string, options: ApiFetchOptions = {}): Promi
   }
 
   return res;
+}
+
+export async function uploadReadyReelVideo(formData: FormData): Promise<ReelUploadResponse> {
+  const res = await reelsApiFetch('/reels/upload', {
+    method: 'POST',
+    body: formData,
+  });
+  if (!res.ok) {
+    throw new ApiError(
+      res.status,
+      await extractErrorDetail(res, 'Tayyor videoni yuklab bo‘lmadi.')
+    );
+  }
+  return (await res.json()) as ReelUploadResponse;
 }
 
 export async function generateReelJob(formData: FormData): Promise<ReelGenerateResponse> {

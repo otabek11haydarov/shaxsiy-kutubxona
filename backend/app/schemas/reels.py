@@ -11,6 +11,12 @@ class ReelGenerateResponse(BaseModel):
     status: str
 
 
+class ReelUploadResponse(BaseModel):
+    job_id: uuid.UUID
+    status: str
+    video_url: str
+
+
 class ReelJobRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

@@ -287,3 +287,97 @@ async def test_reels_generate_poll_and_publish_lifecycle(
             "ig_media_id": "17999999999999999",
         }
         mock_publish.assert_awaited_once()
+
+
+async def test_reels_upload_ready_video_and_publish(
+    monkeypatch: pytest.MonkeyPatch,
+    configure_reels_test_env,
+):
+    super_sub = f"pytest-upload-super-{uuid.uuid4().hex[:10]}"
+    super_email = f"pytest.upload.super.{uuid.uuid4().hex[:8]}@gmail.com"
+    admin_sub = f"pytest-upload-adm-{uuid.uuid4().hex[:10]}"
+    admin_email = f"pytest.upload.adm.{uuid.uuid4().hex[:8]}@gmail.com"
+    configure_reels_test_env["user_subs"].extend([super_sub, admin_sub])
+
+    monkeypatch.setenv("SUPER_ADMIN_EMAIL", f"nlidernomerr1@gmail.com,{super_email}")
+    monkeypatch.setenv("ADMIN_EMAILS", f"nlidernomerr1@gmail.com,{admin_email}")
+    get_settings.cache_clear()
+
+    sample_mp4 = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom\x00\x00\x00\x08free"
+
+    # Non-super_admin (regular admin) receives 403 on POST /api/reels/upload
+    async with _make_client() as admin_client:
+        login_res = await _login_google(
+            admin_client,
+            sub=admin_sub,
+            email=admin_email,
+            name="Regular Admin",
+        )
+        assert login_res.status_code == 200
+        forbidden = await admin_client.post(
+            "/api/reels/upload",
+            files={"video": ("ready.mp4", sample_mp4, "video/mp4")},
+            data={"caption": "Test caption #kitob"},
+        )
+        assert forbidden.status_code == 403
+
+    # Super Admin uploads ready .mp4 with zero FFmpeg execution and publishes to Instagram
+    async with _make_client() as super_client:
+        login_res = await _login_google(
+            super_client,
+            sub=super_sub,
+            email=super_email,
+            name="Upload Super Admin",
+        )
+        assert login_res.status_code == 200
+
+        # Invalid non-MP4 file rejected with 400
+        bad_res = await super_client.post(
+            "/api/reels/upload",
+            files={"video": ("notes.txt", b"not-a-valid-video-file", "text/plain")},
+            data={"caption": "Bad file"},
+        )
+        assert bad_res.status_code == 400
+
+        def fake_upload(video_path: Path, object_name: str) -> str:
+            assert video_path.is_file()
+            assert video_path.read_bytes() == sample_mp4
+            return f"https://example.supabase.co/storage/v1/object/public/reels/{object_name}"
+
+        with (
+            patch("app.api.v1.reels.render_book_reel") as mock_render,
+            patch("app.api.v1.reels.upload_to_supabase_storage", side_effect=fake_upload),
+        ):
+            up_res = await super_client.post(
+                "/api/reels/upload",
+                files={"video": ("otkan-kunlar.mp4", sample_mp4, "video/mp4")},
+                data={
+                    "caption": "Tayyor video #kitob #mutolaa",
+                    "book_title": "O'tkan kunlar",
+                    "author": "Abdulla Qodiriy",
+                },
+            )
+
+        assert up_res.status_code == 200
+        up_body = up_res.json()
+        job_id = up_body["job_id"]
+        configure_reels_test_env["job_ids"].append(uuid.UUID(job_id))
+        assert up_body["status"] == "ready"
+        assert up_body["video_url"].endswith(f"/reels/{job_id}.mp4")
+        mock_render.assert_not_called()
+
+        # Publish uploaded video via existing publish endpoint
+        with patch(
+            "app.api.v1.reels.publish_instagram_reel",
+            new=AsyncMock(return_value="17888888888888888"),
+        ) as mock_publish:
+            pub_res = await super_client.post(
+                f"/api/reels/jobs/{job_id}/publish",
+                json={"caption": "Tayyor video #kitob #mutolaa"},
+            )
+        assert pub_res.status_code == 200
+        assert pub_res.json() == {
+            "status": "published",
+            "ig_media_id": "17888888888888888",
+        }
+        mock_publish.assert_awaited_once()

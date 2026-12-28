@@ -1103,28 +1103,62 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
           summary: makeAnalyticsSummary(),
         });
       }
-      if (url.includes('/reels/jobs') && method === 'GET' && !url.includes('/reel-job-1')) {
+      if (url.includes('/reels/jobs') && method === 'GET' && !url.includes('/reel-job-')) {
         return jsonResponse([readyJob]);
       }
-      if (url.endsWith('/reels/jobs/reel-job-1/publish') && method === 'POST') {
+      if (url.endsWith('/reels/upload') && method === 'POST') {
+        return jsonResponse({
+          job_id: 'reel-job-uploaded',
+          status: 'ready',
+          video_url:
+            'https://example.supabase.co/storage/v1/object/public/reels/reel-job-uploaded.mp4',
+        });
+      }
+      if (url.endsWith('/reels/jobs/reel-job-uploaded/publish') && method === 'POST') {
         return jsonResponse({ status: 'published', ig_media_id: '17999888777666' });
       }
       return jsonResponse({}, 404);
     });
 
-    renderWithOAuth();
-    expect(await screen.findAllByRole('button', { name: /Admin Panel/i })).not.toHaveLength(0);
-    const reelsBtns = screen.getAllByRole('button', { name: /Reels Studio/i });
-    expect(reelsBtns.length).toBeGreaterThan(0);
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn(() => 'blob:mock-local-reel');
+    URL.revokeObjectURL = vi.fn();
 
-    await user.click(reelsBtns[0]);
-    expect(await screen.findByRole('heading', { name: /Reels Studio/i })).toBeInTheDocument();
+    try {
+      renderWithOAuth();
+      expect(await screen.findAllByRole('button', { name: /Admin Panel/i })).not.toHaveLength(0);
+      const reelsBtns = screen.getAllByRole('button', { name: /Reels Studio/i });
+      expect(reelsBtns.length).toBeGreaterThan(0);
 
-    // Ready job is auto-loaded into preview player with Publish button
-    expect(await screen.findByRole('button', { name: /Instagram'ga joylash/i })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Instagram'ga joylash/i }));
-    await user.click(screen.getByRole('button', { name: /Ha, joylash/i }));
+      await user.click(reelsBtns[0]);
+      expect(await screen.findByRole('heading', { name: /Reels Studio/i })).toBeInTheDocument();
 
-    expect((await screen.findAllByText(/17999888777666/)).length).toBeGreaterThanOrEqual(1);
+      // Default tab is "Tayyor video yuklash (.mp4)" and second tab is "Sahifadan yaratish (FFmpeg)"
+      const uploadTab = screen.getByRole('tab', { name: /Tayyor video yuklash/i });
+      const generateTab = screen.getByRole('tab', { name: /Sahifadan yaratish/i });
+      expect(uploadTab).toHaveAttribute('aria-selected', 'true');
+      expect(generateTab).toHaveAttribute('aria-selected', 'false');
+
+      // Select an .mp4 file and upload via POST /api/reels/upload
+      const videoInput = screen.getByLabelText(/Tayyor Reel videosi/i);
+      const mp4File = new File(['\x00\x00\x00\x18ftypmp42'], 'ready-reel.mp4', {
+        type: 'video/mp4',
+      });
+      await user.upload(videoInput, mp4File);
+      expect(await screen.findByText(/ready-reel\.mp4/i)).toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: /^Yuklash$/i }));
+
+      // Uploaded job becomes ready with Publish button
+      expect(await screen.findByRole('button', { name: /Instagram'ga joylash/i })).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /Instagram'ga joylash/i }));
+      await user.click(screen.getByRole('button', { name: /Ha, joylash/i }));
+
+      expect((await screen.findAllByText(/17999888777666/)).length).toBeGreaterThanOrEqual(1);
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
   });
 });

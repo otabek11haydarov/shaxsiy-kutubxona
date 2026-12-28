@@ -18,7 +18,7 @@ from fastapi import (
     UploadFile,
     status,
 )
-from sqlalchemy import desc, select
+from sqlalchemy import desc, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -31,8 +31,10 @@ from app.schemas.reels import (
     ReelJobRead,
     ReelPublishRequest,
     ReelPublishResponse,
+    ReelUploadResponse,
 )
 from app.services.reels_service import (
+    MAX_REEL_UPLOAD_BYTES,
     build_default_caption,
     publish_instagram_reel,
     render_book_reel,
@@ -78,6 +80,41 @@ def _detect_image_extension(data: bytes) -> str:
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return ".webp"
     raise ValueError("Faqat JPEG, PNG yoki WebP formatidagi rasmlar qabul qilinadi.")
+
+
+def _validate_mp4_header(header: bytes, filename: str | None, content_type: str | None) -> None:
+    ext = Path(filename or "").suffix.lower()
+    if ext and ext != ".mp4" and (content_type or "").lower() != "video/mp4":
+        raise ValueError("Faqat .mp4 formatidagi video fayllar qabul qilinadi.")
+    if len(header) < 12 or b"ftyp" not in header[:32]:
+        raise ValueError("Faqat haqiqiy .mp4 formatidagi video fayllar qabul qilinadi.")
+
+
+async def fail_stale_reel_jobs() -> int:
+    """Mark any queued/rendering reel jobs left behind by a container restart as failed."""
+    try:
+        session_factory = get_session_factory()
+        async with session_factory() as db:
+            res = await db.execute(
+                update(ReelJob)
+                .where(
+                    ReelJob.status.in_(
+                        [ReelJobStatus.queued.value, ReelJobStatus.rendering.value]
+                    )
+                )
+                .values(
+                    status=ReelJobStatus.failed.value,
+                    error_message=(
+                        "Server qayta ishga tushgani sababli render jarayoni to'xtatildi. "
+                        "Iltimos, qayta urinib ko'ring."
+                    ),
+                    updated_at=datetime.now(timezone.utc),
+                )
+            )
+            await db.commit()
+            return int(res.rowcount or 0)
+    except Exception:
+        return 0
 
 
 async def process_reel_generation_job(
@@ -151,6 +188,102 @@ async def process_reel_generation_job(
     finally:
         # Always clean temporary image, audio, overlay, and rendered video files
         shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+@router.post("/upload", response_model=ReelUploadResponse)
+async def upload_ready_reel(
+    video: UploadFile = File(...),
+    caption: str = Form(default="", max_length=2200),
+    book_title: str | None = Form(default=None, max_length=255),
+    author: str | None = Form(default=None, max_length=255),
+    current_user: User = Depends(require_super_admin),
+    db: AsyncSession = Depends(get_db),
+) -> ReelUploadResponse:
+    """Upload a pre-rendered .mp4 directly to Supabase Storage (no FFmpeg, zero OOM)."""
+    job_id = uuid.uuid4()
+    temp_dir = Path(tempfile.mkdtemp(prefix=f"reel_up_{job_id.hex[:10]}_"))
+    temp_video_path = temp_dir / f"{job_id}.mp4"
+
+    try:
+        total_bytes = 0
+        header_checked = False
+        with temp_video_path.open("wb") as out_f:
+            while True:
+                chunk = await video.read(65536)
+                if not chunk:
+                    break
+                if not header_checked:
+                    try:
+                        _validate_mp4_header(chunk, video.filename, video.content_type)
+                    except ValueError as exc:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=str(exc),
+                        ) from exc
+                    header_checked = True
+                total_bytes += len(chunk)
+                if total_bytes > MAX_REEL_UPLOAD_BYTES:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        detail="Video fayli hajmi 50 MB dan oshmasligi kerak.",
+                    )
+                out_f.write(chunk)
+
+        if total_bytes == 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Video fayli bo'sh. Iltimos, haqiqiy .mp4 fayl tanlang.",
+            )
+
+        video_url = await asyncio.to_thread(
+            upload_to_supabase_storage,
+            temp_video_path,
+            f"{job_id}.mp4",
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        settings = get_settings()
+        err_msg = str(exc) or "Videoni Supabase Storage'ga yuklab bo'lmadi."
+        for secret in (
+            settings.ig_access_token,
+            settings.effective_supabase_service_key,
+            settings.jwt_secret_key,
+        ):
+            if secret and secret.strip():
+                err_msg = err_msg.replace(secret.strip(), "[REDACTED]")
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=err_msg[:500],
+        ) from exc
+    finally:
+        await video.close()
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+    fallback_stem = Path(video.filename or "").stem.strip()[:255]
+    resolved_title = (book_title or "").strip() or fallback_stem or "Tayyor Reel"
+    resolved_author = (author or "").strip() or "Shaxsiy Kutubxona"
+    resolved_caption = (caption or "").strip()
+    resolved_quote = resolved_caption[:300] if resolved_caption else resolved_title
+
+    job = ReelJob(
+        id=job_id,
+        user_id=current_user.id,
+        book_title=resolved_title,
+        author=resolved_author,
+        quote=resolved_quote,
+        caption=resolved_caption,
+        status=ReelJobStatus.ready.value,
+        video_url=video_url,
+    )
+    db.add(job)
+    await db.commit()
+
+    return ReelUploadResponse(
+        job_id=job_id,
+        status=ReelJobStatus.ready.value,
+        video_url=video_url,
+    )
 
 
 @router.post("/generate", response_model=ReelGenerateResponse, status_code=status.HTTP_202_ACCEPTED)

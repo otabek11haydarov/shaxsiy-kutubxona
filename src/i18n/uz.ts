@@ -593,6 +593,19 @@ export const uz = {
   'reels.toastQueued': 'Reel yaratish navbatga qo‘shildi! Render yakunlanishi kutilmoqda...',
   'reels.toastReady': 'Reel tayyor! Oldindan ko‘rib, Instagram’ga joylashingiz mumkin.',
   'reels.toastPublished': 'Reel Instagram’ga muvaffaqiyatli joylandi!',
+  'reels.tabUpload': 'Tayyor video yuklash (.mp4)',
+  'reels.tabGenerate': 'Sahifadan yaratish (FFmpeg)',
+  'reels.videoFileLabel': 'Tayyor Reel videosi (.mp4) *',
+  'reels.videoFileHint': '.mp4 videoni tashlang yoki tanlang (maks. 50 MB)',
+  'reels.optionalBookTitleLabel': 'Kitob nomi (ixtiyoriy)',
+  'reels.optionalAuthorLabel': 'Muallif (ixtiyoriy)',
+  'reels.uploadBtn': 'Yuklash',
+  'reels.uploadingBtn': 'Yuklanmoqda...',
+  'reels.localPreviewBadge': "Mahalliy .mp4 oldindan ko'rish",
+  'reels.errVideoType': 'Faqat .mp4 formatidagi video fayl yuklash mumkin.',
+  'reels.errVideoSize': 'Video hajmi 50 MB dan oshmasligi kerak.',
+  'reels.errVideoRequired': 'Iltimos, yuklash uchun .mp4 video faylni tanlang.',
+  'reels.toastUploaded': "Video yuklandi! Endi Instagram'ga joylashingiz mumkin.",
 } as const;
 
 export type TranslationKey = keyof typeof uz;

@@ -15,6 +15,7 @@ from app.middleware.observability import ObservabilityMiddleware
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    await reels.fail_stale_reel_jobs()
     yield
     await dispose_engine()
 
