@@ -214,11 +214,20 @@ def _extract_error_message(body_bytes: bytes, status_code: int) -> str:
 
 
 def _should_log_request(method: str, path: str) -> bool:
-    if not (path.startswith("/api/v1/") or path == "/api/v1"):
+    if not (
+        path.startswith("/api/v1/")
+        or path == "/api/v1"
+        or path.startswith("/api/reels/")
+        or path == "/api/reels"
+    ):
         return False
     if method == "OPTIONS":
         return False
-    if method == "GET" and path in _SKIP_REQUEST_LOG_GET_PATHS:
+    if method == "GET" and (
+        path in _SKIP_REQUEST_LOG_GET_PATHS
+        or path.startswith("/api/reels/jobs")
+        or path.startswith("/api/v1/reels/jobs")
+    ):
         return False
     return True
 

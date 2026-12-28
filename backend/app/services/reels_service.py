@@ -1,0 +1,673 @@
+from __future__ import annotations
+
+import asyncio
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from typing import Any, Literal
+
+import httpx
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+from supabase import Client, ClientOptions, create_client
+
+from app.core.config import get_settings
+
+# Brand palette: Warm Editorial Obsidian & Amber-Orange
+CANVAS_WIDTH = 1080
+CANVAS_HEIGHT = 1920
+VIDEO_FPS = 30
+
+OBSIDIAN_BG = (20, 13, 8)  # #140D08
+AMBER_ORANGE = (242, 123, 53)  # #F27B35
+AMBER_GOLD = (245, 183, 59)  # #F5B73B
+CREAM_TEXT = (250, 243, 235)  # #FAF3EB
+MUTED_BRONZE = (196, 172, 148)
+
+MAX_REEL_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB
+
+_reels_supabase_client: Client | None = None
+_reels_bucket_verified: bool = False
+
+
+def build_default_caption(quote: str, book_title: str, author: str) -> str:
+    clean_quote = quote.strip()
+    clean_title = book_title.strip()
+    clean_author = author.strip()
+    return (
+        f"“{clean_quote}”\n\n"
+        f"📖 «{clean_title}» — {clean_author}\n\n"
+        f"#kitob #mutolaa #shaxsiykutubxona #iqtibos"
+    )
+
+
+def _scrub_secret(text: str, secret: str | None) -> str:
+    if not secret:
+        return text
+    cleaned_secret = secret.strip()
+    if not cleaned_secret:
+        return text
+    return text.replace(cleaned_secret, "[REDACTED]")
+
+
+def _get_graph_base(access_token: str) -> str:
+    """
+    Auto-select Instagram Graph API base URL by token prefix:
+    - IG... tokens (Instagram Login) -> https://graph.instagram.com/v21.0
+    - EAA... tokens (Facebook Login) -> https://graph.facebook.com/v21.0
+    """
+    token = (access_token or "").strip()
+    if token.startswith("IG"):
+        return "https://graph.instagram.com/v21.0"
+    return "https://graph.facebook.com/v21.0"
+
+
+def _load_font(
+    kind: Literal["serif_bold", "serif_italic", "sans_regular", "sans_bold"],
+    size: int,
+) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    candidates: dict[str, list[str]] = {
+        "serif_bold": [
+            "/usr/local/share/fonts/reels/CormorantGaramond-Bold.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
+            "C:/Windows/Fonts/georgiab.ttf",
+            "C:/Windows/Fonts/timesbd.ttf",
+        ],
+        "serif_italic": [
+            "/usr/local/share/fonts/reels/CormorantGaramond-Italic.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Italic.ttf",
+            "C:/Windows/Fonts/georgiai.ttf",
+            "C:/Windows/Fonts/timesi.ttf",
+        ],
+        "sans_regular": [
+            "/usr/local/share/fonts/reels/DMSans-Regular.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "C:/Windows/Fonts/segoeui.ttf",
+            "C:/Windows/Fonts/arial.ttf",
+        ],
+        "sans_bold": [
+            "/usr/local/share/fonts/reels/DMSans-Regular.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "C:/Windows/Fonts/segoeuib.ttf",
+            "C:/Windows/Fonts/arialbd.ttf",
+        ],
+    }
+
+    for path in candidates.get(kind, []):
+        p = Path(path)
+        if p.is_file():
+            try:
+                return ImageFont.truetype(str(p), size=size)
+            except Exception:
+                continue
+    return ImageFont.load_default()
+
+
+def _wrap_text(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font: ImageFont.FreeTypeFont | ImageFont.ImageFont,
+    max_width: int,
+) -> list[str]:
+    lines: list[str] = []
+    for paragraph in text.replace("\r\n", "\n").split("\n"):
+        words = paragraph.strip().split()
+        if not words:
+            if lines and lines[-1] != "":
+                lines.append("")
+            continue
+        current = words[0]
+        for word in words[1:]:
+            test_line = f"{current} {word}"
+            bbox = draw.textbbox((0, 0), test_line, font=font)
+            if (bbox[2] - bbox[0]) <= max_width:
+                current = test_line
+            else:
+                lines.append(current)
+                current = word
+        lines.append(current)
+    return lines or [text.strip()]
+
+
+def _compose_reel_assets(
+    *,
+    image_path: Path,
+    work_dir: Path,
+    quote: str,
+    book_title: str,
+    author: str,
+) -> tuple[Path, Path, Path]:
+    """
+    Compose 9:16 (1080x1920) aesthetic visual layers on dark obsidian (#140D08)
+    with warm amber-orange (#F27B35) and gold (#F5B73B) accents.
+
+    STRICT RULE: Never render any page number anywhere on any frame.
+    Main card renders ONLY the quote and «Book Title».
+    Closing card renders «Book Title» and Author.
+    """
+    clean_quote = quote.strip()
+    clean_title = book_title.strip()
+    clean_author = author.strip()
+
+    # 1. Background image: cover-fit 1080x1920, softly blurred + dark obsidian tint + warm glow
+    with Image.open(image_path) as raw_img:
+        img = ImageOps.exif_transpose(raw_img).convert("RGB")
+        bg = ImageOps.fit(
+            img,
+            (CANVAS_WIDTH, CANVAS_HEIGHT),
+            method=Image.Resampling.LANCZOS,
+            centering=(0.5, 0.5),
+        )
+    bg = bg.filter(ImageFilter.GaussianBlur(radius=14)).convert("RGBA")
+
+    # Dark obsidian veil so book page texture remains atmospheric with high text contrast
+    obsidian_veil = Image.new("RGBA", (CANVAS_WIDTH, CANVAS_HEIGHT), (*OBSIDIAN_BG, 212))
+    bg = Image.alpha_composite(bg, obsidian_veil)
+
+    # Subtle warm amber radial glow behind center card
+    glow = Image.new("RGBA", (CANVAS_WIDTH, CANVAS_HEIGHT), (0, 0, 0, 0))
+    glow_draw = ImageDraw.Draw(glow)
+    glow_draw.ellipse(
+        (140, 320, 940, 1120),
+        fill=(*AMBER_ORANGE, 34),
+    )
+    glow_draw.ellipse(
+        (220, 960, 860, 1600),
+        fill=(*AMBER_GOLD, 22),
+    )
+    glow = glow.filter(ImageFilter.GaussianBlur(radius=110))
+    bg = Image.alpha_composite(bg, glow)
+
+    bg_path = work_dir / "bg_source.png"
+    bg.convert("RGB").save(bg_path, format="PNG")
+
+    # 2. Main Quote Overlay (transparent RGBA): Quote + «Book Title» (NO page number!)
+    main_overlay = Image.new("RGBA", (CANVAS_WIDTH, CANVAS_HEIGHT), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(main_overlay)
+
+    # Editorial card container
+    card_margin_x = 76
+    card_top = 340
+    card_bottom = 1580
+    draw.rounded_rectangle(
+        (card_margin_x, card_top, CANVAS_WIDTH - card_margin_x, card_bottom),
+        radius=42,
+        fill=(*OBSIDIAN_BG, 168),
+        outline=(*AMBER_ORANGE, 115),
+        width=2,
+    )
+
+    # Subtle top amber accent bar inside card
+    bar_w = 120
+    draw.rounded_rectangle(
+        (
+            (CANVAS_WIDTH - bar_w) // 2,
+            card_top + 64,
+            (CANVAS_WIDTH + bar_w) // 2,
+            card_top + 70,
+        ),
+        radius=3,
+        fill=(*AMBER_GOLD, 230),
+    )
+
+    # Decorative opening quotation mark
+    quote_mark_font = _load_font("serif_bold", 128)
+    qm_bbox = draw.textbbox((0, 0), "“", font=quote_mark_font)
+    qm_w = qm_bbox[2] - qm_bbox[0]
+    draw.text(
+        ((CANVAS_WIDTH - qm_w) // 2, card_top + 96),
+        "“",
+        font=quote_mark_font,
+        fill=(*AMBER_ORANGE, 225),
+    )
+
+    # Auto-scale quote font so short & long quotes fit comfortably inside safe bounds
+    max_text_w = CANVAS_WIDTH - (card_margin_x + 76) * 2
+    max_quote_h = 740
+    quote_font = _load_font("serif_bold", 54)
+    wrapped_lines: list[str] = []
+    line_height = 72
+    for candidate_size in (58, 52, 46, 42, 38, 34, 30):
+        candidate_font = _load_font("serif_bold", candidate_size)
+        candidate_lines = _wrap_text(draw, clean_quote, candidate_font, max_text_w)
+        candidate_lh = int(candidate_size * 1.38)
+        total_h = len(candidate_lines) * candidate_lh
+        quote_font = candidate_font
+        wrapped_lines = candidate_lines
+        line_height = candidate_lh
+        if total_h <= max_quote_h:
+            break
+
+    quote_block_top = card_top + 230
+    quote_block_bottom = card_bottom - 240
+    total_quote_h = len(wrapped_lines) * line_height
+    cur_y = quote_block_top + max(0, (quote_block_bottom - quote_block_top - total_quote_h) // 2)
+
+    for line in wrapped_lines:
+        if line:
+            bbox = draw.textbbox((0, 0), line, font=quote_font)
+            w = bbox[2] - bbox[0]
+            draw.text(
+                ((CANVAS_WIDTH - w) // 2, cur_y),
+                line,
+                font=quote_font,
+                fill=(*CREAM_TEXT, 250),
+            )
+        cur_y += line_height
+
+    # Gold divider above «Book Title»
+    div_y = card_bottom - 190
+    draw.line(
+        ((CANVAS_WIDTH - 160) // 2, div_y, (CANVAS_WIDTH + 160) // 2, div_y),
+        fill=(*AMBER_ORANGE, 180),
+        width=2,
+    )
+
+    # «Book Title» attribution (strictly NO page number)
+    title_label = f"«{clean_title}»"
+    title_font = _load_font("sans_bold", 34)
+    title_lines = _wrap_text(draw, title_label, title_font, max_text_w)[:2]
+    title_y = div_y + 34
+    for tline in title_lines:
+        tbbox = draw.textbbox((0, 0), tline, font=title_font)
+        tw = tbbox[2] - tbbox[0]
+        draw.text(
+            ((CANVAS_WIDTH - tw) // 2, title_y),
+            tline,
+            font=title_font,
+            fill=(*AMBER_GOLD, 255),
+        )
+        title_y += 44
+
+    main_overlay_path = work_dir / "overlay_main.png"
+    main_overlay.save(main_overlay_path, format="PNG")
+
+    # 3. Closing Card Overlay (last ~2.3s): «Book Title» + Author (NO page number!)
+    outro_overlay = Image.new("RGBA", (CANVAS_WIDTH, CANVAS_HEIGHT), (0, 0, 0, 0))
+    odraw = ImageDraw.Draw(outro_overlay)
+    odraw.rectangle(
+        (0, 0, CANVAS_WIDTH, CANVAS_HEIGHT),
+        fill=(*OBSIDIAN_BG, 218),
+    )
+
+    outro_title_font = _load_font("serif_bold", 64)
+    outro_title_lines = _wrap_text(odraw, f"«{clean_title}»", outro_title_font, 860)[:3]
+    outro_author_font = _load_font("sans_bold", 34)
+    outro_author_lines = _wrap_text(odraw, clean_author.upper(), outro_author_font, 820)[:2]
+
+    title_lh = 80
+    author_lh = 46
+    block_h = len(outro_title_lines) * title_lh + 56 + len(outro_author_lines) * author_lh
+    start_y = (CANVAS_HEIGHT - block_h) // 2
+
+    # Warm accent bar above closing title
+    odraw.rounded_rectangle(
+        ((CANVAS_WIDTH - 140) // 2, start_y - 46, (CANVAS_WIDTH + 140) // 2, start_y - 40),
+        radius=3,
+        fill=(*AMBER_ORANGE, 240),
+    )
+
+    oy = start_y
+    for line in outro_title_lines:
+        bbox = odraw.textbbox((0, 0), line, font=outro_title_font)
+        w = bbox[2] - bbox[0]
+        odraw.text(((CANVAS_WIDTH - w) // 2, oy), line, font=outro_title_font, fill=(*CREAM_TEXT, 255))
+        oy += title_lh
+
+    oy += 22
+    odraw.line(
+        ((CANVAS_WIDTH - 100) // 2, oy, (CANVAS_WIDTH + 100) // 2, oy),
+        fill=(*AMBER_GOLD, 210),
+        width=2,
+    )
+    oy += 34
+
+    for line in outro_author_lines:
+        bbox = odraw.textbbox((0, 0), line, font=outro_author_font)
+        w = bbox[2] - bbox[0]
+        odraw.text(((CANVAS_WIDTH - w) // 2, oy), line, font=outro_author_font, fill=(*AMBER_ORANGE, 245))
+        oy += author_lh
+
+    outro_overlay_path = work_dir / "overlay_outro.png"
+    outro_overlay.save(outro_overlay_path, format="PNG")
+
+    return bg_path, main_overlay_path, outro_overlay_path
+
+
+def render_book_reel(
+    image_path: Path,
+    music_path: Path | None,
+    output_path: Path,
+    *,
+    quote: str,
+    book_title: str,
+    author: str,
+    duration: float = 10.0,
+    music_start: float = 0.0,
+) -> Path:
+    """
+    Render a 9:16 vertical (1080x1920) Instagram Reel MP4 using Pillow + FFmpeg.
+    Runs synchronously (invoke inside asyncio.to_thread / BackgroundTasks).
+    """
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        raise RuntimeError(
+            "FFmpeg tizimda topilmadi. Render Dockerfile orqali ffmpeg o'rnatilganligini tekshiring."
+        )
+
+    dur = max(7.0, min(15.0, float(duration)))
+    start_sec = max(0.0, float(music_start))
+    outro_dur = min(2.4, max(1.8, dur * 0.23))
+    outro_start = max(2.0, dur - outro_dur)
+    fade_dur = 0.45
+    total_frames = int(round(dur * VIDEO_FPS))
+
+    work_dir = output_path.parent
+    bg_path, main_overlay_path, outro_overlay_path = _compose_reel_assets(
+        image_path=image_path,
+        work_dir=work_dir,
+        quote=quote,
+        book_title=book_title,
+        author=author,
+    )
+
+    # Build FFmpeg filter_complex with subtle Ken-Burns zoom + crossfaded quote/closing cards
+    filter_parts = [
+        (
+            f"[0:v]scale=1160:2062:force_original_aspect_ratio=increase,"
+            f"crop=1160:2062,"
+            f"zoompan=z='min(1.0+0.00045*on,1.12)':"
+            f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':"
+            f"d={total_frames}:s={CANVAS_WIDTH}x{CANVAS_HEIGHT}:fps={VIDEO_FPS},"
+            f"format=rgba[bg]"
+        ),
+        (
+            f"[1:v]format=rgba,"
+            f"fade=t=in:st=0.25:d={fade_dur}:alpha=1,"
+            f"fade=t=out:st={max(0.8, outro_start - fade_dur):.2f}:d={fade_dur}:alpha=1[main_ov]"
+        ),
+        (
+            f"[2:v]format=rgba,"
+            f"fade=t=in:st={outro_start:.2f}:d={fade_dur}:alpha=1[outro_ov]"
+        ),
+        "[bg][main_ov]overlay=0:0:shortest=1[v1]",
+        (
+            f"[v1][outro_ov]overlay=0:0:shortest=1,"
+            f"fade=t=in:st=0:d=0.40:color=0x140D08,"
+            f"fade=t=out:st={max(0.5, dur - 0.45):.2f}:d=0.45:color=0x140D08,"
+            f"format=yuv420p[vout]"
+        ),
+    ]
+
+    cmd: list[str] = [
+        ffmpeg_bin,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-loop",
+        "1",
+        "-t",
+        f"{dur:.2f}",
+        "-i",
+        str(bg_path),
+        "-loop",
+        "1",
+        "-t",
+        f"{dur:.2f}",
+        "-i",
+        str(main_overlay_path),
+        "-loop",
+        "1",
+        "-t",
+        f"{dur:.2f}",
+        "-i",
+        str(outro_overlay_path),
+    ]
+
+    if music_path is not None and music_path.is_file():
+        cmd.extend(["-ss", f"{start_sec:.2f}", "-t", f"{dur:.2f}", "-i", str(music_path)])
+        audio_fade_out = max(0.5, dur - 1.0)
+        filter_parts.append(
+            f"[3:a]apad=whole_dur={dur:.2f},"
+            f"afade=t=in:st=0:d=0.6,"
+            f"afade=t=out:st={audio_fade_out:.2f}:d=1.0,"
+            f"atrim=duration={dur:.2f}[aout]"
+        )
+    else:
+        cmd.extend(
+            [
+                "-f",
+                "lavfi",
+                "-t",
+                f"{dur:.2f}",
+                "-i",
+                "anullsrc=channel_layout=stereo:sample_rate=44100",
+            ]
+        )
+        filter_parts.append(f"[3:a]atrim=duration={dur:.2f}[aout]")
+
+    cmd.extend(
+        [
+            "-filter_complex",
+            ";".join(filter_parts),
+            "-map",
+            "[vout]",
+            "-map",
+            "[aout]",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-threads",
+            "2",
+            "-crf",
+            "22",
+            "-pix_fmt",
+            "yuv420p",
+            "-r",
+            str(VIDEO_FPS),
+            "-movflags",
+            "+faststart",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
+            "-t",
+            f"{dur:.2f}",
+            str(output_path),
+        ]
+    )
+
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0 or not output_path.is_file():
+        err_tail = (proc.stderr or proc.stdout or "FFmpeg encoding failed").strip()[-800:]
+        raise RuntimeError(f"FFmpeg video generatsiya xatoligi: {err_tail}")
+
+    return output_path
+
+
+def _get_reels_supabase_client() -> Client:
+    global _reels_supabase_client
+    if _reels_supabase_client is None:
+        settings = get_settings()
+        service_key = settings.effective_supabase_service_key
+        if not settings.supabase_url.strip() or not service_key:
+            raise RuntimeError(
+                "SUPABASE_URL va SUPABASE_SERVICE_KEY (yoki SUPABASE_SERVICE_ROLE_KEY) sozlanmagan."
+            )
+        http_client = httpx.Client(
+            http2=False,
+            follow_redirects=True,
+            timeout=httpx.Timeout(60.0),
+        )
+        _reels_supabase_client = create_client(
+            settings.supabase_url.strip(),
+            service_key,
+            options=ClientOptions(httpx_client=http_client),
+        )
+    return _reels_supabase_client
+
+
+def _ensure_reels_bucket_sync() -> None:
+    global _reels_bucket_verified
+    if _reels_bucket_verified:
+        return
+    settings = get_settings()
+    bucket_name = (settings.supabase_bucket or "reels").strip() or "reels"
+    client = _get_reels_supabase_client()
+    buckets = client.storage.list_buckets()
+    existing_names = {
+        getattr(b, "name", None) or (b.get("name") if isinstance(b, dict) else None)
+        for b in buckets
+    }
+    if bucket_name not in existing_names:
+        client.storage.create_bucket(
+            bucket_name,
+            options={
+                "public": True,
+                "file_size_limit": MAX_REEL_UPLOAD_BYTES,
+                "allowed_mime_types": ["video/mp4"],
+            },
+        )
+    _reels_bucket_verified = True
+
+
+def upload_to_supabase_storage(video_path: Path, object_name: str) -> str:
+    """Upload rendered MP4 to Supabase Storage public `reels` bucket and return public HTTPS URL."""
+    _ensure_reels_bucket_sync()
+    settings = get_settings()
+    bucket_name = (settings.supabase_bucket or "reels").strip() or "reels"
+    client = _get_reels_supabase_client()
+    storage_bucket = client.storage.from_(bucket_name)
+
+    data = video_path.read_bytes()
+    last_exc: Exception | None = None
+    for attempt in range(3):
+        try:
+            storage_bucket.upload(
+                path=object_name,
+                file=data,
+                file_options={
+                    "content-type": "video/mp4",
+                    "upsert": "true",
+                    "cache-control": "3600",
+                },
+            )
+            last_exc = None
+            break
+        except httpx.TransportError as exc:
+            last_exc = exc
+            if attempt < 2:
+                time.sleep(0.6 * (attempt + 1))
+
+    if last_exc is not None:
+        raise last_exc
+
+    public_url: Any = storage_bucket.get_public_url(object_name)
+    if isinstance(public_url, dict):
+        return str(public_url.get("publicUrl") or public_url.get("public_url") or "")
+    return str(public_url)
+
+
+async def publish_instagram_reel(
+    video_url: str,
+    caption: str,
+    *,
+    ig_user_id: str | None = None,
+    access_token: str | None = None,
+    poll_interval: float = 4.0,
+    max_wait_seconds: float = 180.0,
+) -> str:
+    """
+    Publish a rendered MP4 Reel to Instagram via official Instagram Graph API:
+    1. Create REELS media container
+    2. Poll container status until FINISHED
+    3. Publish container and return ig_media_id
+    """
+    settings = get_settings()
+    resolved_user_id = (ig_user_id or settings.ig_user_id).strip()
+    resolved_token = (access_token or settings.ig_access_token).strip()
+
+    if not resolved_user_id:
+        raise RuntimeError("IG_USER_ID muhit o'zgaruvchisi sozlanmagan.")
+    if not resolved_token:
+        raise RuntimeError(
+            "IG_ACCESS_TOKEN sozlanmagan. Render yoki backend/.env faylida IG_ACCESS_TOKEN ni kiriting."
+        )
+
+    graph_base = _get_graph_base(resolved_token)
+
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0)) as client:
+            # Step 1: Create REELS container
+            create_resp = await client.post(
+                f"{graph_base}/{resolved_user_id}/media",
+                data={
+                    "media_type": "REELS",
+                    "video_url": video_url,
+                    "caption": caption,
+                    "share_to_feed": "true",
+                    "access_token": resolved_token,
+                },
+            )
+            if create_resp.status_code >= 400:
+                raise RuntimeError(
+                    f"Instagram konteyner yaratishda xatolik ({create_resp.status_code}): "
+                    f"{create_resp.text[:400]}"
+                )
+            create_data = create_resp.json()
+            creation_id = str(create_data.get("id") or "").strip()
+            if not creation_id:
+                raise RuntimeError("Instagram API creation_id qaytarmadi.")
+
+            # Step 2: Poll processing status until FINISHED
+            deadline = time.monotonic() + max_wait_seconds
+            while True:
+                status_resp = await client.get(
+                    f"{graph_base}/{creation_id}",
+                    params={
+                        "fields": "status_code,status",
+                        "access_token": resolved_token,
+                    },
+                )
+                if status_resp.status_code >= 400:
+                    raise RuntimeError(
+                        f"Instagram status tekshirishda xatolik ({status_resp.status_code}): "
+                        f"{status_resp.text[:400]}"
+                    )
+                status_data = status_resp.json()
+                status_code = str(status_data.get("status_code") or "").upper()
+                if status_code == "FINISHED":
+                    break
+                if status_code in {"ERROR", "EXPIRED"}:
+                    detail = status_data.get("status") or status_code
+                    raise RuntimeError(f"Instagram video qayta ishlashda xatolik: {detail}")
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("Instagram video qayta ishlash vaqti tugadi (timeout).")
+                await asyncio.sleep(poll_interval)
+
+            # Step 3: Publish container
+            pub_resp = await client.post(
+                f"{graph_base}/{resolved_user_id}/media_publish",
+                data={
+                    "creation_id": creation_id,
+                    "access_token": resolved_token,
+                },
+            )
+            if pub_resp.status_code >= 400:
+                raise RuntimeError(
+                    f"Instagram nashr qilishda xatolik ({pub_resp.status_code}): "
+                    f"{pub_resp.text[:400]}"
+                )
+            pub_data = pub_resp.json()
+            ig_media_id = str(pub_data.get("id") or "").strip()
+            if not ig_media_id:
+                raise RuntimeError("Instagram API ig_media_id qaytarmadi.")
+            return ig_media_id
+    except Exception as exc:
+        raise RuntimeError(_scrub_secret(str(exc), resolved_token)) from exc

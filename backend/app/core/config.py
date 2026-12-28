@@ -45,7 +45,9 @@ class Settings(BaseSettings):
     database_url: str = ""
     supabase_url: str = ""
     supabase_service_role_key: str = ""
+    supabase_service_key: str = ""
     supabase_storage_bucket: str = "book-covers"
+    supabase_bucket: str = "reels"
     cors_origins: str = (
         "http://localhost:5173,http://localhost:5174,"
         "http://127.0.0.1:5173,http://127.0.0.1:5174,"
@@ -62,6 +64,11 @@ class Settings(BaseSettings):
     cookie_secure: bool = False
     cookie_samesite: str = ""
     admin_emails: str = ""
+    super_admin_email: str = "nlidernomerr1@gmail.com"
+
+    # Reels Studio & Instagram Graph API
+    ig_user_id: str = "17841437858197531"
+    ig_access_token: str = ""
 
     @property
     def async_database_url(self) -> str:
@@ -117,6 +124,22 @@ class Settings(BaseSettings):
         }
 
     @property
+    def super_admin_email_set(self) -> set[str]:
+        return {
+            email.strip().lower()
+            for email in self.super_admin_email.split(",")
+            if email.strip()
+        }
+
+    @property
+    def effective_supabase_service_key(self) -> str:
+        for candidate in (self.supabase_service_role_key, self.supabase_service_key):
+            cleaned = candidate.strip()
+            if cleaned and cleaned != "your-service-role-secret-key" and "<your-" not in cleaned:
+                return cleaned
+        return ""
+
+    @property
     def has_google_oauth_config(self) -> bool:
         cid = self.google_client_id.strip()
         return bool(cid) and "<your-" not in cid and "[YOUR-" not in cid
@@ -131,8 +154,7 @@ class Settings(BaseSettings):
         return (
             bool(self.supabase_url.strip())
             and "[YOUR-" not in self.supabase_url
-            and bool(self.supabase_service_role_key.strip())
-            and self.supabase_service_role_key.strip() != "your-service-role-secret-key"
+            and bool(self.effective_supabase_service_key)
         )
 
     @property

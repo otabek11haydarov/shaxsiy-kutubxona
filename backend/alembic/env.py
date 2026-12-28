@@ -13,6 +13,7 @@ from app.core.database import Base
 import app.models.catalog  # noqa: F401 - register Stage 1 ORM models on Base.metadata
 import app.models.user_shelf  # noqa: F401 - register Stage 2 ORM models on Base.metadata
 import app.models.observability  # noqa: F401 - register Stage 3 ORM models on Base.metadata
+import app.models.reels  # noqa: F401 - register Reels Studio ORM models on Base.metadata
 
 config = context.config
 

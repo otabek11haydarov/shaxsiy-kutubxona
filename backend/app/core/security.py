@@ -260,6 +260,13 @@ async def get_current_user(
             detail="Hisobingiz administrator tomonidan bloklangan.",
         )
 
+    # Server-side fallback: always keep SUPER_ADMIN_EMAIL promoted to super_admin
+    settings = get_settings()
+    needs_commit = False
+    if user.email.strip().lower() in settings.super_admin_email_set and user.role != UserRole.super_admin:
+        user.role = UserRole.super_admin
+        needs_commit = True
+
     request.state.user_id = user.id
     request.state.user_email = user.email
     request.state.user_name = user.full_name
@@ -268,6 +275,9 @@ async def get_current_user(
     # Throttle last_seen_at writes to avoid write amplification on rapid requests
     if now - session.last_seen_at > SESSION_LAST_SEEN_THROTTLE:
         session.last_seen_at = now
+        needs_commit = True
+
+    if needs_commit:
         await db.commit()
 
     return user
@@ -286,12 +296,34 @@ async def get_optional_current_user(
         return None
 
 
+def is_super_admin_user(user: User) -> bool:
+    settings = get_settings()
+    return user.role == UserRole.super_admin or (
+        bool(user.email) and user.email.strip().lower() in settings.super_admin_email_set
+    )
+
+
+def is_admin_user(user: User) -> bool:
+    return is_super_admin_user(user) or user.role == UserRole.admin
+
+
 async def require_admin(
     current_user: User = Depends(get_current_user),
 ) -> User:
-    if current_user.role != UserRole.admin:
+    if not is_admin_user(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Bu amalni faqat administratorlar bajarishi mumkin.",
+        )
+    return current_user
+
+
+async def require_super_admin(
+    current_user: User = Depends(get_current_user),
+) -> User:
+    if not is_super_admin_user(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Bu bo'lim faqat Super Admin huquqiga ega foydalanuvchi uchun ruxsat etilgan.",
         )
     return current_user

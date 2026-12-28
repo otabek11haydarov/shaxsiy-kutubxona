@@ -1,0 +1,38 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class ReelGenerateResponse(BaseModel):
+    job_id: uuid.UUID
+    status: str
+
+
+class ReelJobRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    job_id: uuid.UUID
+    user_id: uuid.UUID | None = None
+    book_title: str
+    author: str
+    quote: str
+    caption: str | None = None
+    status: str
+    video_url: str | None = None
+    ig_media_id: str | None = None
+    error_message: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ReelPublishRequest(BaseModel):
+    caption: str | None = Field(default=None, max_length=2200)
+
+
+class ReelPublishResponse(BaseModel):
+    status: str
+    ig_media_id: str

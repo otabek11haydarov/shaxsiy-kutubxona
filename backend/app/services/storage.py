@@ -55,7 +55,7 @@ def _get_supabase_client() -> Client:
         )
         _supabase_client = create_client(
             settings.supabase_url,
-            settings.supabase_service_role_key,
+            settings.effective_supabase_service_key,
             options=ClientOptions(httpx_client=http_client),
         )
     return _supabase_client

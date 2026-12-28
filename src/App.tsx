@@ -1,6 +1,13 @@
-import React, { useContext, useMemo, useState } from 'react';
+import React, { useContext, useEffect, useMemo, useState } from 'react';
 import { BookOpen, Library, Loader2, Sparkles } from 'lucide-react';
-import { ActiveView, Book, BookStatus, ReserveCategory } from './types/book';
+import {
+  ActiveView,
+  Book,
+  BookStatus,
+  ReserveCategory,
+  isAdminRole,
+  isSuperAdminRole,
+} from './types/book';
 import { LibraryProvider, useLibraryStore } from './hooks/useLibraryStore';
 import { I18nContext, I18nProvider, useI18n } from './i18n/I18nContext';
 import { Layout } from './components/Layout';
@@ -10,6 +17,7 @@ import { LogPagesModal } from './components/LogPagesModal';
 import { BookDetailDrawer } from './components/BookDetailDrawer';
 import { LoginPage } from './pages/LoginPage';
 import { AdminPage } from './pages/AdminPage';
+import { ReelsStudioPage } from './pages/ReelsStudioPage';
 import { ReadingShelf } from './pages/ReadingShelf';
 import { PlanShelf } from './pages/PlanShelf';
 import { CompletedShelf } from './pages/CompletedShelf';
@@ -40,8 +48,52 @@ const AppShell: React.FC = () => {
 
   const { t } = useI18n();
 
-  const [activeView, setActiveView] = useState<ActiveView>('dashboard');
+  const [activeView, setActiveView] = useState<ActiveView>(() => {
+    if (typeof window !== 'undefined') {
+      const path = window.location.pathname.replace(/\/+$/, '');
+      if (path === '/admin/reels' || path === '/reels-studio') {
+        return 'reels';
+      }
+    }
+    return 'dashboard';
+  });
   const [selectedBookId, setSelectedBookId] = useState<string | null>(null);
+
+  // Sync /admin/reels URL route and enforce super_admin-only guard
+  useEffect(() => {
+    if (!user) return;
+    if (activeView === 'reels' && !isSuperAdminRole(user.role)) {
+      setActiveView('dashboard');
+      if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+        window.history.replaceState({}, '', '/');
+      }
+      return;
+    }
+    if (activeView === 'admin' && !isAdminRole(user.role)) {
+      setActiveView('dashboard');
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      const path = window.location.pathname.replace(/\/+$/, '');
+      if (activeView === 'reels' && path !== '/admin/reels' && path !== '/reels-studio') {
+        window.history.pushState({}, '', '/admin/reels');
+      } else if (activeView !== 'reels' && (path === '/admin/reels' || path === '/reels-studio')) {
+        window.history.pushState({}, '', '/');
+      }
+    }
+  }, [activeView, user]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onPopState = () => {
+      const path = window.location.pathname.replace(/\/+$/, '');
+      if (path === '/admin/reels' || path === '/reels-studio') {
+        setActiveView(isSuperAdminRole(user?.role) ? 'reels' : 'dashboard');
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [user]);
 
   // Add / Edit modal state
   const [bookModalOpen, setBookModalOpen] = useState(false);
@@ -225,7 +277,9 @@ const AppShell: React.FC = () => {
             />
           )}
 
-          {activeView === 'admin' && user.role === 'admin' && <AdminPage />}
+          {activeView === 'admin' && isAdminRole(user.role) && <AdminPage />}
+
+          {activeView === 'reels' && isSuperAdminRole(user.role) && <ReelsStudioPage />}
         </>
       )}
 

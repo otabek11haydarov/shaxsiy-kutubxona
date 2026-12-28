@@ -6,13 +6,20 @@ import {
   BookOpen,
   CalendarRange,
   CheckCircle2,
+  Clapperboard,
   Download,
   RotateCcw,
   Shield,
   Upload,
   X,
 } from 'lucide-react';
-import { ActiveView, Book, isReserveShelfBook } from '../types/book';
+import {
+  ActiveView,
+  Book,
+  isAdminRole,
+  isReserveShelfBook,
+  isSuperAdminRole,
+} from '../types/book';
 import { useLibraryStore } from '../hooks/useLibraryStore';
 import { useI18n } from '../i18n/I18nContext';
 import { TopBar } from './TopBar';
@@ -102,13 +109,23 @@ export const Layout: React.FC<LayoutProps> = ({
       icon: Archive,
       count: counts.reserve,
     },
-    ...(user?.role === 'admin'
+    ...(isAdminRole(user?.role)
       ? [
           {
             id: 'admin' as ActiveView,
             label: t('nav.admin'),
             shortLabel: 'Admin',
             icon: Shield,
+          },
+        ]
+      : []),
+    ...(isSuperAdminRole(user?.role)
+      ? [
+          {
+            id: 'reels' as ActiveView,
+            label: t('nav.reels'),
+            shortLabel: 'Reels',
+            icon: Clapperboard,
           },
         ]
       : []),

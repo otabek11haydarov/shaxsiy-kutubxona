@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 
+from app.api.v1 import reels
 from app.api.v1.router import api_router
 from app.core.config import get_settings
 from app.core.database import dispose_engine
@@ -48,6 +49,7 @@ def create_app() -> FastAPI:
         return {"service": "Shaxsiy Kutubxona API", "status": "ok"}
 
     app.include_router(api_router, prefix="/api/v1")
+    app.include_router(reels.router, prefix="/api")
     return app
 
 

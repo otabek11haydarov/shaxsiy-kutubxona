@@ -548,12 +548,21 @@ async def admin_update_user(
     fields_set = payload.model_fields_set
     if target.id == admin_user.id:
         if ("is_active" in fields_set and payload.is_active is False) or (
-            "role" in fields_set and payload.role is not None and payload.role != UserRole.admin
+            "role" in fields_set and payload.role is not None and payload.role != admin_user.role
         ):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Administrator o'z hisobini bloklashi yoki admin huquqidan mahrum qilishi mumkin emas.",
             )
+
+    if admin_user.role != UserRole.super_admin and (
+        target.role == UserRole.super_admin
+        or ("role" in fields_set and payload.role == UserRole.super_admin)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Super Admin hisobini yoki rolini faqat Super Admin o'zgartira oladi.",
+        )
 
     now = datetime.now(timezone.utc)
     changes: dict[str, Any] = {}

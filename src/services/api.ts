@@ -48,6 +48,7 @@ function resolveApiBaseUrl(): string {
 }
 
 export const API_BASE_URL = resolveApiBaseUrl();
+export const API_ROOT_URL = API_BASE_URL.replace(/\/v1$/, '');
 
 export class ApiError extends Error {
   status: number;
@@ -767,7 +768,7 @@ export interface AdminUserItem {
   email: string;
   full_name: string;
   avatar_url: string | null;
-  role: 'user' | 'admin';
+  role: 'user' | 'admin' | 'super_admin';
   is_active: boolean;
   daily_page_goal: number;
   books_count: number;
@@ -1083,4 +1084,116 @@ export async function downloadAdminRequestsCsv(
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+// =========================================================================
+// Reels Studio API (Super Admin Only — /api/reels/*)
+// =========================================================================
+
+export type ReelJobStatus =
+  | 'queued'
+  | 'rendering'
+  | 'ready'
+  | 'publishing'
+  | 'published'
+  | 'failed';
+
+export interface ReelJobItem {
+  id: string;
+  job_id: string;
+  user_id: string | null;
+  book_title: string;
+  author: string;
+  quote: string;
+  caption: string | null;
+  status: ReelJobStatus;
+  video_url: string | null;
+  ig_media_id: string | null;
+  error_message: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ReelGenerateResponse {
+  job_id: string;
+  status: ReelJobStatus;
+}
+
+export interface ReelPublishResponse {
+  status: ReelJobStatus;
+  ig_media_id: string;
+}
+
+async function reelsApiFetch(path: string, options: ApiFetchOptions = {}): Promise<Response> {
+  const { skipUnauthorizedEvent = false, headers, ...rest } = options;
+  const mergedHeaders = new Headers(headers);
+  if (!mergedHeaders.has('Accept')) {
+    mergedHeaders.set('Accept', 'application/json');
+  }
+
+  const res = await fetch(`${API_ROOT_URL}${path}`, {
+    ...rest,
+    headers: mergedHeaders,
+    credentials: 'include',
+  });
+
+  if (res.status === 401 && !skipUnauthorizedEvent && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(AUTH_UNAUTHORIZED_EVENT));
+  }
+
+  return res;
+}
+
+export async function generateReelJob(formData: FormData): Promise<ReelGenerateResponse> {
+  const res = await reelsApiFetch('/reels/generate', {
+    method: 'POST',
+    body: formData,
+  });
+  if (!res.ok) {
+    throw new ApiError(
+      res.status,
+      await extractErrorDetail(res, 'Reel yaratishni boshlab bo‘lmadi.')
+    );
+  }
+  return (await res.json()) as ReelGenerateResponse;
+}
+
+export async function fetchReelJobs(limit = 25): Promise<ReelJobItem[]> {
+  const res = await reelsApiFetch(`/reels/jobs?limit=${limit}`, { method: 'GET' });
+  if (!res.ok) {
+    throw new ApiError(
+      res.status,
+      await extractErrorDetail(res, 'Reels tarixini yuklab bo‘lmadi.')
+    );
+  }
+  return (await res.json()) as ReelJobItem[];
+}
+
+export async function fetchReelJob(jobId: string): Promise<ReelJobItem> {
+  const res = await reelsApiFetch(`/reels/jobs/${jobId}`, { method: 'GET' });
+  if (!res.ok) {
+    throw new ApiError(
+      res.status,
+      await extractErrorDetail(res, 'Reel holatini yuklab bo‘lmadi.')
+    );
+  }
+  return (await res.json()) as ReelJobItem;
+}
+
+export async function publishReelJob(
+  jobId: string,
+  caption?: string
+): Promise<ReelPublishResponse> {
+  const res = await reelsApiFetch(`/reels/jobs/${jobId}/publish`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(caption !== undefined ? { caption } : {}),
+  });
+  if (!res.ok) {
+    throw new ApiError(
+      res.status,
+      await extractErrorDetail(res, 'Instagram’ga nashr qilib bo‘lmadi.')
+    );
+  }
+  return (await res.json()) as ReelPublishResponse;
 }

@@ -10,6 +10,7 @@ from app.models.catalog import (
     VerificationStatus,
 )
 from app.models.observability import AdminAuditLog, ErrorLog, RequestLog, UserSession
+from app.models.reels import ReelJob, ReelJobStatus
 from app.models.user_shelf import (
     BookFormat,
     BookQuote,
@@ -39,6 +40,8 @@ __all__ = [
     "Quarter",
     "ReadingLog",
     "ReadingTrack",
+    "ReelJob",
+    "ReelJobStatus",
     "RequestLog",
     "ReserveCategory",
     "ShelfStatus",

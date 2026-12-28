@@ -1,0 +1,289 @@
+from __future__ import annotations
+
+import io
+import uuid
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import httpx
+import pytest
+from PIL import Image
+from sqlalchemy import delete, or_, select
+
+from app.core.config import get_settings
+from app.core.database import dispose_engine, get_session_factory
+from app.main import app
+from app.models.observability import AdminAuditLog, ErrorLog, RequestLog, UserSession
+from app.models.reels import ReelJob
+from app.models.user_shelf import User
+from app.services.reels_service import _compose_reel_assets, _get_graph_base
+
+
+@pytest.fixture(autouse=True)
+async def configure_reels_test_env(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "pytest-google-client.apps.googleusercontent.com")
+    monkeypatch.setenv("ALLOW_ONLY_GMAIL", "true")
+    monkeypatch.setenv("COOKIE_SECURE", "false")
+    get_settings.cache_clear()
+    await dispose_engine()
+
+    created_user_subs: list[str] = []
+    created_job_ids: list[uuid.UUID] = []
+
+    try:
+        yield {
+            "user_subs": created_user_subs,
+            "job_ids": created_job_ids,
+        }
+    finally:
+        session_factory = get_session_factory()
+        async with session_factory() as db:
+            user_filter = or_(
+                User.google_sub.in_(created_user_subs) if created_user_subs else False,
+                User.email.ilike("pytest.%@gmail.com"),
+                User.google_sub.ilike("pytest-%"),
+            )
+            user_ids = list((await db.execute(select(User.id).where(user_filter))).scalars().all())
+
+            if created_job_ids:
+                await db.execute(delete(ReelJob).where(ReelJob.id.in_(created_job_ids)))
+            if user_ids:
+                await db.execute(delete(ReelJob).where(ReelJob.user_id.in_(user_ids)))
+                await db.execute(
+                    delete(AdminAuditLog).where(AdminAuditLog.admin_user_id.in_(user_ids))
+                )
+                await db.execute(delete(RequestLog).where(RequestLog.user_id.in_(user_ids)))
+                await db.execute(delete(ErrorLog).where(ErrorLog.user_id.in_(user_ids)))
+                await db.execute(delete(UserSession).where(UserSession.user_id.in_(user_ids)))
+
+            await db.execute(
+                delete(RequestLog).where(
+                    or_(
+                        RequestLog.user_email.ilike("pytest.%@gmail.com"),
+                        RequestLog.user_agent.ilike("python-httpx%"),
+                    )
+                )
+            )
+            await db.execute(delete(ErrorLog).where(ErrorLog.user_agent.ilike("python-httpx%")))
+            await db.execute(delete(User).where(user_filter))
+            await db.commit()
+
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+def _make_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+    )
+
+
+async def _login_google(
+    client: httpx.AsyncClient,
+    *,
+    sub: str,
+    email: str,
+    name: str,
+) -> httpx.Response:
+    with patch("app.core.security.id_token.verify_oauth2_token") as mock_verify:
+        mock_verify.return_value = {
+            "sub": sub,
+            "email": email,
+            "email_verified": True,
+            "name": name,
+        }
+        return await client.post(
+            "/api/v1/auth/google",
+            json={"credential": f"tok-{sub}"},
+        )
+
+
+def _sample_jpeg_bytes() -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (600, 900), color=(48, 30, 18)).save(buf, format="JPEG")
+    return buf.getvalue()
+
+
+def test_graph_base_auto_selection():
+    assert _get_graph_base("IGAA1234567890") == "https://graph.instagram.com/v21.0"
+    assert _get_graph_base("IGQV987654321") == "https://graph.instagram.com/v21.0"
+    assert _get_graph_base("EAAB1234567890") == "https://graph.facebook.com/v21.0"
+
+
+def test_compose_reel_assets_creates_9x16_overlays(tmp_path: Path):
+    src = tmp_path / "page.jpg"
+    src.write_bytes(_sample_jpeg_bytes())
+
+    bg_path, main_ov, outro_ov = _compose_reel_assets(
+        image_path=src,
+        work_dir=tmp_path,
+        quote="Ilm inson qalbini nurafshon etadi.",
+        book_title="O'tkan kunlar",
+        author="Abdulla Qodiriy",
+    )
+    assert bg_path.is_file()
+    assert main_ov.is_file()
+    assert outro_ov.is_file()
+
+    with Image.open(bg_path) as bg_img:
+        assert bg_img.size == (1080, 1920)
+    with Image.open(main_ov) as main_img:
+        assert main_img.size == (1080, 1920)
+        assert main_img.mode == "RGBA"
+    with Image.open(outro_ov) as outro_img:
+        assert outro_img.size == (1080, 1920)
+        assert outro_img.mode == "RGBA"
+
+
+async def test_super_admin_passes_admin_and_reels_while_others_get_403(
+    monkeypatch: pytest.MonkeyPatch,
+    configure_reels_test_env,
+):
+    super_sub = f"pytest-super-{uuid.uuid4().hex[:10]}"
+    super_email = f"pytest.super.{uuid.uuid4().hex[:8]}@gmail.com"
+    admin_sub = f"pytest-adm-{uuid.uuid4().hex[:10]}"
+    admin_email = f"pytest.adm.{uuid.uuid4().hex[:8]}@gmail.com"
+    user_sub = f"pytest-usr-{uuid.uuid4().hex[:10]}"
+    user_email = f"pytest.usr.{uuid.uuid4().hex[:8]}@gmail.com"
+
+    configure_reels_test_env["user_subs"].extend([super_sub, admin_sub, user_sub])
+
+    monkeypatch.setenv("SUPER_ADMIN_EMAIL", f"nlidernomerr1@gmail.com,{super_email}")
+    monkeypatch.setenv("ADMIN_EMAILS", f"nlidernomerr1@gmail.com,{admin_email}")
+    get_settings.cache_clear()
+
+    # 1. Super Admin resolves as super_admin and passes BOTH /api/v1/admin/* and /api/reels/*
+    async with _make_client() as super_client:
+        login_res = await _login_google(
+            super_client,
+            sub=super_sub,
+            email=super_email,
+            name="Pytest Super Admin",
+        )
+        assert login_res.status_code == 200
+        assert login_res.json()["role"] == "super_admin"
+
+        admin_res = await super_client.get("/api/v1/admin/overview")
+        assert admin_res.status_code == 200
+
+        reels_res = await super_client.get("/api/reels/jobs")
+        assert reels_res.status_code == 200
+        assert isinstance(reels_res.json(), list)
+
+    # 2. Regular Admin passes /api/v1/admin/overview (200) but receives 403 on ALL /api/reels/*
+    async with _make_client() as admin_client:
+        login_res = await _login_google(
+            admin_client,
+            sub=admin_sub,
+            email=admin_email,
+            name="Pytest Regular Admin",
+        )
+        assert login_res.status_code == 200
+        assert login_res.json()["role"] == "admin"
+
+        assert (await admin_client.get("/api/v1/admin/overview")).status_code == 200
+        assert (await admin_client.get("/api/reels/jobs")).status_code == 403
+        assert (await admin_client.get(f"/api/reels/jobs/{uuid.uuid4()}")).status_code == 403
+        assert (
+            await admin_client.post(f"/api/reels/jobs/{uuid.uuid4()}/publish", json={})
+        ).status_code == 403
+        gen_forbidden = await admin_client.post(
+            "/api/reels/generate",
+            files={"image": ("page.jpg", _sample_jpeg_bytes(), "image/jpeg")},
+            data={"quote": "Test", "book_title": "Test", "author": "Test"},
+        )
+        assert gen_forbidden.status_code == 403
+
+    # 3. Regular User receives 403 on /api/reels/*
+    async with _make_client() as user_client:
+        login_res = await _login_google(
+            user_client,
+            sub=user_sub,
+            email=user_email,
+            name="Pytest Reader",
+        )
+        assert login_res.status_code == 200
+        assert login_res.json()["role"] == "user"
+        assert (await user_client.get("/api/reels/jobs")).status_code == 403
+
+
+async def test_reels_generate_poll_and_publish_lifecycle(
+    monkeypatch: pytest.MonkeyPatch,
+    configure_reels_test_env,
+):
+    super_sub = f"pytest-reels-owner-{uuid.uuid4().hex[:10]}"
+    super_email = f"pytest.reels.owner.{uuid.uuid4().hex[:8]}@gmail.com"
+    configure_reels_test_env["user_subs"].append(super_sub)
+
+    monkeypatch.setenv("SUPER_ADMIN_EMAIL", f"nlidernomerr1@gmail.com,{super_email}")
+    get_settings.cache_clear()
+
+    observed_temp_dirs: list[Path] = []
+
+    def fake_render(image_path: Path, music_path: Path | None, output_path: Path, **_kwargs) -> Path:
+        observed_temp_dirs.append(output_path.parent)
+        output_path.write_bytes(b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom")
+        return output_path
+
+    def fake_upload(_video_path: Path, object_name: str) -> str:
+        return f"https://example.supabase.co/storage/v1/object/public/reels/{object_name}"
+
+    async with _make_client() as client:
+        login_res = await _login_google(
+            client,
+            sub=super_sub,
+            email=super_email,
+            name="Reels Super Admin",
+        )
+        assert login_res.status_code == 200
+
+        with (
+            patch("app.api.v1.reels.render_book_reel", side_effect=fake_render),
+            patch("app.api.v1.reels.upload_to_supabase_storage", side_effect=fake_upload),
+        ):
+            gen_res = await client.post(
+                "/api/reels/generate",
+                files={"image": ("page.jpg", _sample_jpeg_bytes(), "image/jpeg")},
+                data={
+                    "quote": "Sabr va ilm har qanday eshikni ochadi.",
+                    "book_title": "O'tkan kunlar",
+                    "author": "Abdulla Qodiriy",
+                    "duration": "10",
+                    "music_start": "0",
+                },
+            )
+
+        assert gen_res.status_code == 202
+        gen_body = gen_res.json()
+        job_id = gen_body["job_id"]
+        configure_reels_test_env["job_ids"].append(uuid.UUID(job_id))
+        assert gen_body["status"] == "queued"
+
+        # Verify temp directory was cleaned up in finally block
+        assert len(observed_temp_dirs) == 1
+        assert not observed_temp_dirs[0].exists()
+
+        # Poll job -> ready with public video_url
+        poll_res = await client.get(f"/api/reels/jobs/{job_id}")
+        assert poll_res.status_code == 200
+        job_data = poll_res.json()
+        assert job_data["status"] == "ready"
+        assert job_data["video_url"].endswith(f"/reels/{job_id}.mp4")
+
+        # Publish to Instagram (mocked Graph API)
+        with patch(
+            "app.api.v1.reels.publish_instagram_reel",
+            new=AsyncMock(return_value="17999999999999999"),
+        ) as mock_publish:
+            pub_res = await client.post(
+                f"/api/reels/jobs/{job_id}/publish",
+                json={"caption": "Yangilangan caption #kitob #mutolaa"},
+            )
+
+        assert pub_res.status_code == 200
+        assert pub_res.json() == {
+            "status": "published",
+            "ig_media_id": "17999999999999999",
+        }
+        mock_publish.assert_awaited_once()

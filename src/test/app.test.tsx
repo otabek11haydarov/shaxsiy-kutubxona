@@ -1043,4 +1043,88 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
     expect(document.title).toBe('Shaxsiy Kutubxona');
     expect(localStorage.getItem('shaxsiy_kutubxona_lang')).toBe('uz');
   });
+
+  it('10. Reels Studio faqat super_admin uchun ko‘rinadi va video yaratish + Instagram nashr oqimi ishlaydi', async () => {
+    const user = userEvent.setup({ delay: null });
+
+    // 10a. Regular admin sees Admin Panel but NOT Reels Studio
+    const regularAdmin = { ...MOCK_USER, role: 'admin' as const, is_active: true };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/bootstrap')) {
+        return jsonResponse({
+          user: regularAdmin,
+          shelves: [makeApiUserBook()],
+          logs: [],
+          summary: makeAnalyticsSummary(),
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    const { unmount } = renderWithOAuth();
+    expect(await screen.findByText('Otabek Haydarov')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /Admin Panel/i }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: /Reels Studio/i })).not.toBeInTheDocument();
+    unmount();
+    vi.restoreAllMocks();
+
+    // 10b. Super admin sees BOTH Admin Panel and Reels Studio and can generate & publish a Reel
+    const superAdmin = {
+      ...MOCK_USER,
+      email: 'nlidernomerr1@gmail.com',
+      role: 'super_admin' as const,
+      is_active: true,
+    };
+    const readyJob = {
+      id: 'reel-job-1',
+      job_id: 'reel-job-1',
+      user_id: superAdmin.id,
+      book_title: "O'tkan kunlar",
+      author: 'Abdulla Qodiriy',
+      quote: 'Ilm eng oliy boylikdir.',
+      caption: '“Ilm eng oliy boylikdir.”\n\n#kitob #mutolaa',
+      status: 'ready',
+      video_url: 'https://example.supabase.co/storage/v1/object/public/reels/reel-job-1.mp4',
+      ig_media_id: null as string | null,
+      error_message: null as string | null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method || 'GET').toUpperCase();
+      if (url.includes('/bootstrap')) {
+        return jsonResponse({
+          user: superAdmin,
+          shelves: [makeApiUserBook()],
+          logs: [],
+          summary: makeAnalyticsSummary(),
+        });
+      }
+      if (url.includes('/reels/jobs') && method === 'GET' && !url.includes('/reel-job-1')) {
+        return jsonResponse([readyJob]);
+      }
+      if (url.endsWith('/reels/jobs/reel-job-1/publish') && method === 'POST') {
+        return jsonResponse({ status: 'published', ig_media_id: '17999888777666' });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    renderWithOAuth();
+    expect(await screen.findAllByRole('button', { name: /Admin Panel/i })).not.toHaveLength(0);
+    const reelsBtns = screen.getAllByRole('button', { name: /Reels Studio/i });
+    expect(reelsBtns.length).toBeGreaterThan(0);
+
+    await user.click(reelsBtns[0]);
+    expect(await screen.findByRole('heading', { name: /Reels Studio/i })).toBeInTheDocument();
+
+    // Ready job is auto-loaded into preview player with Publish button
+    expect(await screen.findByRole('button', { name: /Instagram'ga joylash/i })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Instagram'ga joylash/i }));
+    await user.click(screen.getByRole('button', { name: /Ha, joylash/i }));
+
+    expect((await screen.findAllByText(/17999888777666/)).length).toBeGreaterThanOrEqual(1);
+  });
 });

@@ -31,6 +31,7 @@ from app.models.catalog import Book
 class UserRole(str, enum.Enum):
     user = "user"
     admin = "admin"
+    super_admin = "super_admin"
 
 
 class ShelfStatus(str, enum.Enum):

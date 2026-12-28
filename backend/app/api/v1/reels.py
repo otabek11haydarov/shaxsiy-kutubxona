@@ -1,0 +1,332 @@
+from __future__ import annotations
+
+import asyncio
+import shutil
+import tempfile
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    UploadFile,
+    status,
+)
+from sqlalchemy import desc, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import get_settings
+from app.core.database import get_db, get_session_factory
+from app.core.security import require_super_admin
+from app.models.reels import ReelJob, ReelJobStatus
+from app.models.user_shelf import User
+from app.schemas.reels import (
+    ReelGenerateResponse,
+    ReelJobRead,
+    ReelPublishRequest,
+    ReelPublishResponse,
+)
+from app.services.reels_service import (
+    build_default_caption,
+    publish_instagram_reel,
+    render_book_reel,
+    upload_to_supabase_storage,
+)
+
+MAX_IMAGE_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_MUSIC_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB
+ALLOWED_AUDIO_EXTENSIONS = {".mp3", ".wav", ".mp4", ".m4a", ".aac", ".ogg"}
+
+router = APIRouter(
+    prefix="/reels",
+    tags=["reels"],
+    dependencies=[Depends(require_super_admin)],
+)
+
+
+def _serialize_reel_job(job: ReelJob) -> ReelJobRead:
+    return ReelJobRead(
+        id=job.id,
+        job_id=job.id,
+        user_id=job.user_id,
+        book_title=job.book_title,
+        author=job.author,
+        quote=job.quote,
+        caption=job.caption,
+        status=job.status,
+        video_url=job.video_url,
+        ig_media_id=job.ig_media_id,
+        error_message=job.error_message,
+        created_at=job.created_at,
+        updated_at=job.updated_at,
+    )
+
+
+def _detect_image_extension(data: bytes) -> str:
+    if len(data) < 12:
+        raise ValueError("Rasm fayli bo'sh yoki buzilgan.")
+    if data[:3] == b"\xff\xd8\xff":
+        return ".jpg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return ".png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return ".webp"
+    raise ValueError("Faqat JPEG, PNG yoki WebP formatidagi rasmlar qabul qilinadi.")
+
+
+async def process_reel_generation_job(
+    *,
+    job_id: uuid.UUID,
+    temp_dir: Path,
+    image_path: Path,
+    music_path: Path | None,
+    quote: str,
+    book_title: str,
+    author: str,
+    duration: float,
+    music_start: float,
+) -> None:
+    """Background worker: renders MP4 via FFmpeg, uploads to Supabase Storage, cleans temp files."""
+    session_factory = get_session_factory()
+    output_path = temp_dir / f"{job_id}.mp4"
+    try:
+        async with session_factory() as db:
+            job = (await db.execute(select(ReelJob).where(ReelJob.id == job_id))).scalar_one_or_none()
+            if job is None:
+                return
+            job.status = ReelJobStatus.rendering.value
+            job.error_message = None
+            job.updated_at = datetime.now(timezone.utc)
+            await db.commit()
+
+        await asyncio.to_thread(
+            render_book_reel,
+            image_path,
+            music_path,
+            output_path,
+            quote=quote,
+            book_title=book_title,
+            author=author,
+            duration=duration,
+            music_start=music_start,
+        )
+
+        video_url = await asyncio.to_thread(
+            upload_to_supabase_storage,
+            output_path,
+            f"{job_id}.mp4",
+        )
+
+        async with session_factory() as db:
+            job = (await db.execute(select(ReelJob).where(ReelJob.id == job_id))).scalar_one_or_none()
+            if job is not None:
+                job.status = ReelJobStatus.ready.value
+                job.video_url = video_url
+                job.error_message = None
+                job.updated_at = datetime.now(timezone.utc)
+                await db.commit()
+    except Exception as exc:
+        settings = get_settings()
+        raw_err = str(exc) or type(exc).__name__
+        for secret in (
+            settings.ig_access_token,
+            settings.effective_supabase_service_key,
+            settings.jwt_secret_key,
+        ):
+            if secret and secret.strip():
+                raw_err = raw_err.replace(secret.strip(), "[REDACTED]")
+        async with session_factory() as db:
+            job = (await db.execute(select(ReelJob).where(ReelJob.id == job_id))).scalar_one_or_none()
+            if job is not None:
+                job.status = ReelJobStatus.failed.value
+                job.error_message = raw_err[:2000]
+                job.updated_at = datetime.now(timezone.utc)
+                await db.commit()
+    finally:
+        # Always clean temporary image, audio, overlay, and rendered video files
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+@router.post("/generate", response_model=ReelGenerateResponse, status_code=status.HTTP_202_ACCEPTED)
+async def generate_reel(
+    background_tasks: BackgroundTasks,
+    image: UploadFile = File(...),
+    music: UploadFile | None = File(default=None),
+    quote: str = Form(..., min_length=1, max_length=1500),
+    book_title: str = Form(..., min_length=1, max_length=255),
+    author: str = Form(..., min_length=1, max_length=255),
+    duration: float = Form(default=10.0, ge=7.0, le=15.0),
+    music_start: float = Form(default=0.0, ge=0.0, le=3600.0),
+    caption: str | None = Form(default=None, max_length=2200),
+    current_user: User = Depends(require_super_admin),
+    db: AsyncSession = Depends(get_db),
+) -> ReelGenerateResponse:
+    cleaned_quote = quote.strip()
+    cleaned_title = book_title.strip()
+    cleaned_author = author.strip()
+    if not cleaned_quote or not cleaned_title or not cleaned_author:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Iqtibos, kitob nomi va muallif maydonlari to'ldirilishi shart.",
+        )
+
+    image_bytes = await image.read(MAX_IMAGE_UPLOAD_BYTES + 1)
+    if len(image_bytes) > MAX_IMAGE_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail="Kitob rasmi hajmi 10 MB dan oshmasligi kerak.",
+        )
+    try:
+        image_ext = _detect_image_extension(image_bytes)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    music_bytes: bytes | None = None
+    music_ext = ".mp3"
+    if music is not None and (music.filename or "").strip():
+        music_ext = Path(music.filename or "audio.mp3").suffix.lower()
+        if music_ext not in ALLOWED_AUDIO_EXTENSIONS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Musiqa fayli .mp3, .wav, .mp4, .m4a, .aac yoki .ogg formatida bo'lishi kerak.",
+            )
+        music_bytes = await music.read(MAX_MUSIC_UPLOAD_BYTES + 1)
+        if len(music_bytes) > MAX_MUSIC_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Musiqa fayli hajmi 25 MB dan oshmasligi kerak.",
+            )
+        if len(music_bytes) == 0:
+            music_bytes = None
+
+    resolved_caption = (
+        caption.strip()
+        if caption and caption.strip()
+        else build_default_caption(cleaned_quote, cleaned_title, cleaned_author)
+    )
+
+    job_id = uuid.uuid4()
+    temp_dir = Path(tempfile.mkdtemp(prefix=f"reel_{job_id.hex[:10]}_"))
+    try:
+        image_path = temp_dir / f"source{image_ext}"
+        image_path.write_bytes(image_bytes)
+
+        music_path: Path | None = None
+        if music_bytes is not None:
+            music_path = temp_dir / f"music{music_ext}"
+            music_path.write_bytes(music_bytes)
+
+        job = ReelJob(
+            id=job_id,
+            user_id=current_user.id,
+            book_title=cleaned_title,
+            author=cleaned_author,
+            quote=cleaned_quote,
+            caption=resolved_caption,
+            status=ReelJobStatus.queued.value,
+        )
+        db.add(job)
+        await db.commit()
+    except Exception:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise
+
+    background_tasks.add_task(
+        process_reel_generation_job,
+        job_id=job_id,
+        temp_dir=temp_dir,
+        image_path=image_path,
+        music_path=music_path,
+        quote=cleaned_quote,
+        book_title=cleaned_title,
+        author=cleaned_author,
+        duration=duration,
+        music_start=music_start,
+    )
+
+    return ReelGenerateResponse(job_id=job_id, status=ReelJobStatus.queued.value)
+
+
+@router.get("/jobs", response_model=list[ReelJobRead])
+async def list_reel_jobs(
+    limit: int = Query(default=30, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+) -> list[ReelJobRead]:
+    rows = (
+        await db.execute(
+            select(ReelJob).order_by(desc(ReelJob.created_at)).limit(limit)
+        )
+    ).scalars().all()
+    return [_serialize_reel_job(row) for row in rows]
+
+
+@router.get("/jobs/{job_id}", response_model=ReelJobRead)
+async def get_reel_job(
+    job_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+) -> ReelJobRead:
+    job = (await db.execute(select(ReelJob).where(ReelJob.id == job_id))).scalar_one_or_none()
+    if job is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Reel topshirig'i topilmadi.",
+        )
+    return _serialize_reel_job(job)
+
+
+@router.post("/jobs/{job_id}/publish", response_model=ReelPublishResponse)
+async def publish_reel_job(
+    job_id: uuid.UUID,
+    payload: ReelPublishRequest | None = None,
+    db: AsyncSession = Depends(get_db),
+) -> ReelPublishResponse:
+    job = (await db.execute(select(ReelJob).where(ReelJob.id == job_id))).scalar_one_or_none()
+    if job is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Reel topshirig'i topilmadi.",
+        )
+
+    if job.status != ReelJobStatus.ready.value or not job.video_url:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Faqat tayyor (ready) holatidagi va video havolasi mavjud Reel ni nashr qilish mumkin.",
+        )
+
+    if payload is not None and payload.caption is not None:
+        job.caption = payload.caption.strip()
+
+    job.status = ReelJobStatus.publishing.value
+    job.error_message = None
+    job.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+
+    try:
+        ig_media_id = await publish_instagram_reel(
+            video_url=job.video_url,
+            caption=job.caption or "",
+        )
+    except Exception as exc:
+        err_msg = str(exc) or "Instagram nashr qilishda xatolik yuz berdi."
+        job.status = ReelJobStatus.ready.value
+        job.error_message = err_msg[:2000]
+        job.updated_at = datetime.now(timezone.utc)
+        await db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=err_msg,
+        ) from exc
+
+    job.status = ReelJobStatus.published.value
+    job.ig_media_id = ig_media_id
+    job.error_message = None
+    job.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+
+    return ReelPublishResponse(status=job.status, ig_media_id=ig_media_id)

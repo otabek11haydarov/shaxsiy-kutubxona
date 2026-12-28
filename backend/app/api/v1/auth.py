@@ -37,7 +37,9 @@ async def google_login(
     identity = await verify_google_credential(payload.credential)
     settings = get_settings()
     now = datetime.now(timezone.utc)
-    is_configured_admin = identity["email"].lower() in settings.admin_email_set
+    email_lower = identity["email"].lower()
+    is_configured_super_admin = email_lower in settings.super_admin_email_set
+    is_configured_admin = email_lower in settings.admin_email_set
 
     user = (
         await db.execute(select(User).where(User.google_sub == identity["google_sub"]))
@@ -55,6 +57,11 @@ async def google_login(
         )
 
     if user is None:
+        initial_role = (
+            UserRole.super_admin
+            if is_configured_super_admin
+            else (UserRole.admin if is_configured_admin else UserRole.user)
+        )
         user = User(
             email=identity["email"],
             google_sub=identity["google_sub"],
@@ -62,7 +69,7 @@ async def google_login(
             avatar_url=identity["avatar_url"],
             is_verified=True,
             is_active=True,
-            role=UserRole.admin if is_configured_admin else UserRole.user,
+            role=initial_role,
             daily_page_goal=20,
             last_login_at=now,
         )
@@ -74,7 +81,9 @@ async def google_login(
         user.full_name = identity["full_name"]
         user.avatar_url = identity["avatar_url"]
         user.is_verified = True
-        if is_configured_admin:
+        if is_configured_super_admin:
+            user.role = UserRole.super_admin
+        elif is_configured_admin and user.role != UserRole.super_admin:
             user.role = UserRole.admin
         user.last_login_at = now
 

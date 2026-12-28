@@ -1,0 +1,995 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Clapperboard,
+  Clock,
+  Download,
+  ImagePlus,
+  Instagram,
+  Loader2,
+  Music,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Send,
+  Sparkles,
+  Upload,
+  X,
+} from 'lucide-react';
+import { useLibraryStore } from '../hooks/useLibraryStore';
+import { useI18n } from '../i18n/I18nContext';
+import {
+  ApiError,
+  ReelJobItem,
+  ReelJobStatus,
+  fetchReelJob,
+  fetchReelJobs,
+  generateReelJob,
+  publishReelJob,
+} from '../services/api';
+
+function buildCaptionTemplate(quote: string, bookTitle: string, author: string): string {
+  const q = quote.trim();
+  const title = bookTitle.trim();
+  const auth = author.trim();
+  const parts: string[] = [];
+  if (q) parts.push(`“${q}”`);
+  if (title || auth) {
+    parts.push(
+      `📖 ${title ? `«${title}»` : ''}${title && auth ? ' — ' : ''}${auth}`
+    );
+  }
+  parts.push('#kitob #mutolaa #shaxsiykutubxona #iqtibos');
+  return parts.join('\n\n');
+}
+
+function formatShortTimestamp(iso: string, lang: 'uz' | 'en'): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString(lang === 'en' ? 'en-US' : 'uz-UZ', {
+    month: 'short',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+export const ReelsStudioPage: React.FC = () => {
+  const { books, pushToast } = useLibraryStore();
+  const { lang, t } = useI18n();
+
+  // Form state
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
+  const [imageDragOver, setImageDragOver] = useState(false);
+
+  const [musicFile, setMusicFile] = useState<File | null>(null);
+  const [musicDragOver, setMusicDragOver] = useState(false);
+  const [musicStart, setMusicStart] = useState<string>('0');
+
+  const [quote, setQuote] = useState('');
+  const [bookTitle, setBookTitle] = useState('');
+  const [author, setAuthor] = useState('');
+  const [duration, setDuration] = useState<number>(10);
+  const [caption, setCaption] = useState('#kitob #mutolaa #shaxsiykutubxona #iqtibos');
+  const [captionTouched, setCaptionTouched] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  // Jobs & Active Preview state
+  const [jobs, setJobs] = useState<ReelJobItem[]>([]);
+  const [jobsLoading, setJobsLoading] = useState(false);
+  const [activeJob, setActiveJob] = useState<ReelJobItem | null>(null);
+  const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const musicInputRef = useRef<HTMLInputElement | null>(null);
+  const prevStatusRef = useRef<ReelJobStatus | null>(null);
+
+  // Auto-sync caption until manually edited
+  useEffect(() => {
+    if (!captionTouched) {
+      setCaption(buildCaptionTemplate(quote, bookTitle, author));
+    }
+  }, [quote, bookTitle, author, captionTouched]);
+
+  // Revoke object URL on unmount/change
+  useEffect(() => {
+    return () => {
+      if (imagePreviewUrl) {
+        URL.revokeObjectURL(imagePreviewUrl);
+      }
+    };
+  }, [imagePreviewUrl]);
+
+  const loadJobs = useCallback(async () => {
+    setJobsLoading(true);
+    try {
+      const list = await fetchReelJobs(25);
+      setJobs(list);
+      setActiveJob((prev) => {
+        if (!prev && list.length > 0) return list[0];
+        if (prev) {
+          const updated = list.find((j) => j.id === prev.id);
+          return updated ?? prev;
+        }
+        return prev;
+      });
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.detail : 'Reels tarixini yuklab bo‘lmadi.';
+      pushToast(msg, 'error');
+    } finally {
+      setJobsLoading(false);
+    }
+  }, [pushToast]);
+
+  useEffect(() => {
+    void loadJobs();
+  }, [loadJobs]);
+
+  // Poll active job every 3s while queued or rendering
+  useEffect(() => {
+    if (!activeJob) return undefined;
+    const isPollingStatus =
+      activeJob.status === 'queued' ||
+      activeJob.status === 'rendering' ||
+      activeJob.status === 'publishing';
+    if (!isPollingStatus) return undefined;
+
+    const jobId = activeJob.id;
+    const intervalId = window.setInterval(async () => {
+      try {
+        const fresh = await fetchReelJob(jobId);
+        setActiveJob(fresh);
+        setJobs((prev) => {
+          const exists = prev.some((j) => j.id === fresh.id);
+          return exists
+            ? prev.map((j) => (j.id === fresh.id ? fresh : j))
+            : [fresh, ...prev];
+        });
+        if (
+          prevStatusRef.current !== 'ready' &&
+          fresh.status === 'ready'
+        ) {
+          pushToast(t('reels.toastReady'), 'success');
+        }
+        prevStatusRef.current = fresh.status;
+      } catch {
+        // Non-fatal polling hiccup; next tick will retry
+      }
+    }, 3000);
+
+    return () => window.clearInterval(intervalId);
+  }, [activeJob?.id, activeJob?.status, pushToast, t]);
+
+  const booksWithQuotes = useMemo(() => {
+    return books.filter((b) => b.title.trim().length > 0);
+  }, [books]);
+
+  const handleQuickFillBook = (bookId: string) => {
+    const selected = books.find((b) => b.id === bookId);
+    if (!selected) return;
+    setBookTitle(selected.title);
+    setAuthor(selected.author);
+    if (selected.quotes.length > 0) {
+      setQuote(selected.quotes[0]);
+    } else if (selected.notes.trim()) {
+      setQuote(selected.notes.trim().slice(0, 260));
+    }
+    setCaptionTouched(false);
+  };
+
+  const applyImageFile = (file: File | null | undefined) => {
+    if (!file) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setFormError(t('modal.errImageType'));
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setFormError(t('modal.errImageSize'));
+      return;
+    }
+    setFormError(null);
+    if (imagePreviewUrl) {
+      URL.revokeObjectURL(imagePreviewUrl);
+    }
+    setImageFile(file);
+    setImagePreviewUrl(URL.createObjectURL(file));
+  };
+
+  const applyMusicFile = (file: File | null | undefined) => {
+    if (!file) return;
+    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+    if (!['mp3', 'wav', 'mp4', 'm4a', 'aac', 'ogg'].includes(ext)) {
+      setFormError(t('reels.musicHint'));
+      return;
+    }
+    if (file.size > 25 * 1024 * 1024) {
+      setFormError(t('reels.musicHint'));
+      return;
+    }
+    setFormError(null);
+    setMusicFile(file);
+  };
+
+  const handleGenerateSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+
+    if (!imageFile || !quote.trim() || !bookTitle.trim() || !author.trim()) {
+      setFormError(t('reels.errRequired'));
+      return;
+    }
+
+    const fd = new FormData();
+    fd.append('image', imageFile);
+    if (musicFile) {
+      fd.append('music', musicFile);
+    }
+    fd.append('quote', quote.trim());
+    fd.append('book_title', bookTitle.trim());
+    fd.append('author', author.trim());
+    fd.append('duration', String(duration));
+    fd.append('music_start', String(Math.max(0, Number(musicStart) || 0)));
+    if (caption.trim()) {
+      fd.append('caption', caption.trim());
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await generateReelJob(fd);
+      const nowIso = new Date().toISOString();
+      const optimisticJob: ReelJobItem = {
+        id: res.job_id,
+        job_id: res.job_id,
+        user_id: null,
+        book_title: bookTitle.trim(),
+        author: author.trim(),
+        quote: quote.trim(),
+        caption: caption.trim(),
+        status: res.status,
+        video_url: null,
+        ig_media_id: null,
+        error_message: null,
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+      prevStatusRef.current = res.status;
+      setActiveJob(optimisticJob);
+      setJobs((prev) => [optimisticJob, ...prev.filter((j) => j.id !== optimisticJob.id)]);
+      setPublishConfirmOpen(false);
+      pushToast(t('reels.toastQueued'), 'info');
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.detail : t('admin.errGeneric');
+      setFormError(msg);
+      pushToast(msg, 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleConfirmPublish = async () => {
+    if (!activeJob || activeJob.status !== 'ready') return;
+    setPublishing(true);
+    try {
+      const finalCaption = caption.trim() || activeJob.caption || '';
+      const res = await publishReelJob(activeJob.id, finalCaption);
+      const updated: ReelJobItem = {
+        ...activeJob,
+        status: res.status,
+        ig_media_id: res.ig_media_id,
+        caption: finalCaption,
+        error_message: null,
+      };
+      setActiveJob(updated);
+      setJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
+      setPublishConfirmOpen(false);
+      pushToast(t('reels.toastPublished'), 'success');
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.detail : t('admin.errGeneric');
+      pushToast(msg, 'error');
+      // Refresh job so error_message is shown cleanly
+      try {
+        const fresh = await fetchReelJob(activeJob.id);
+        setActiveJob(fresh);
+        setJobs((prev) => prev.map((j) => (j.id === fresh.id ? fresh : j)));
+      } catch {
+        // ignore
+      }
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const handleSelectHistoryJob = (job: ReelJobItem) => {
+    prevStatusRef.current = job.status;
+    setActiveJob(job);
+    setPublishConfirmOpen(false);
+    if (job.caption) {
+      setCaption(job.caption);
+      setCaptionTouched(true);
+    }
+  };
+
+  const statusBadgeClass = (st: ReelJobStatus): string => {
+    switch (st) {
+      case 'published':
+        return 'border-emerald-500/40 bg-emerald-500/15 text-emerald-400';
+      case 'ready':
+        return 'border-amber-500/40 bg-amber-500/15 text-amber-400';
+      case 'failed':
+        return 'border-red-500/40 bg-red-500/15 text-red-400';
+      case 'rendering':
+      case 'publishing':
+        return 'border-sky-500/40 bg-sky-500/15 text-sky-400';
+      default:
+        return 'border-line bg-elevated text-muted';
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Studio Header */}
+      <section className="relative overflow-hidden rounded-2xl border border-[#F27B35]/30 bg-gradient-to-br from-[#140D08] via-surface to-surface p-5 sm:p-6">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-24 -top-24 h-64 w-64 rounded-full bg-[#F27B35]/15 blur-3xl"
+        />
+        <div className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#F27B35]/40 bg-[#F27B35]/15 text-[#F5B73B]">
+              <Clapperboard className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-widest text-[#F27B35]">
+                {t('reels.badge')}
+              </p>
+              <h2 className="mt-0.5 font-serif text-2xl sm:text-3xl font-bold text-primary">
+                {t('reels.title')}
+              </h2>
+              <p className="mt-1 text-xs sm:text-sm text-muted max-w-2xl">
+                {t('reels.subtitle')}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void loadJobs()}
+            disabled={jobsLoading}
+            className="inline-flex items-center gap-2 self-start sm:self-auto rounded-xl border border-line bg-elevated px-3.5 py-2 text-xs font-semibold text-primary transition hover:border-[#F27B35] hover:text-[#F5B73B] disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${jobsLoading ? 'animate-spin' : ''}`} />
+            {t('common.refresh')}
+          </button>
+        </div>
+      </section>
+
+      {/* Main 2-Column Studio Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* LEFT COLUMN: Reel Generation Form */}
+        <form
+          onSubmit={(e) => void handleGenerateSubmit(e)}
+          className="lg:col-span-7 rounded-2xl border border-line bg-surface p-5 sm:p-6 space-y-5"
+        >
+          {formError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-xl border border-red-500/35 bg-red-500/10 px-4 py-3 text-xs sm:text-sm text-red-400"
+            >
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{formError}</span>
+            </div>
+          )}
+
+          {/* Optional Quick-Fill from User's Books */}
+          {booksWithQuotes.length > 0 && (
+            <div>
+              <label
+                htmlFor="reels-quick-fill"
+                className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
+              >
+                {t('reels.quickFillLabel')}
+              </label>
+              <select
+                id="reels-quick-fill"
+                defaultValue=""
+                onChange={(e) => handleQuickFillBook(e.target.value)}
+                className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-[#F27B35] focus:outline-none"
+              >
+                <option value="">{t('reels.quickFillPlaceholder')}</option>
+                {booksWithQuotes.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.title} — {b.author}
+                    {b.quotes.length > 0 ? ` (${b.quotes.length})` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {/* Drag-and-Drop Media Uploads */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {/* Image Upload */}
+            <div>
+              <span className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5">
+                {t('reels.imageLabel')}
+              </span>
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                aria-label={t('reels.imageLabel')}
+                onChange={(e) => {
+                  applyImageFile(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+                className="hidden"
+              />
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => imageInputRef.current?.click()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    imageInputRef.current?.click();
+                  }
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setImageDragOver(true);
+                }}
+                onDragLeave={() => setImageDragOver(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setImageDragOver(false);
+                  applyImageFile(e.dataTransfer.files?.[0]);
+                }}
+                className={`flex min-h-[124px] cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed p-3.5 text-center transition ${
+                  imageDragOver
+                    ? 'border-[#F27B35] bg-[#F27B35]/10'
+                    : 'border-line bg-elevated/60 hover:border-[#F27B35]/60'
+                }`}
+              >
+                {imagePreviewUrl && imageFile ? (
+                  <div className="flex items-center gap-3 w-full text-left">
+                    <img
+                      src={imagePreviewUrl}
+                      alt={imageFile.name}
+                      className="h-16 w-12 rounded-lg object-cover border border-line shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-primary truncate">
+                        {imageFile.name}
+                      </p>
+                      <p className="text-[11px] text-emerald-400 tabular-nums">
+                        {Math.round(imageFile.size / 1024)} KB
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={t('common.delete')}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setImageFile(null);
+                        setImagePreviewUrl(null);
+                      }}
+                      className="rounded-lg p-1 text-muted hover:bg-surface hover:text-red-400"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <ImagePlus className="h-6 w-6 text-[#F27B35] mb-1.5" />
+                    <span className="text-xs text-muted leading-snug">
+                      {t('reels.imageHint')}
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Background Music Upload */}
+            <div>
+              <span className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5">
+                {t('reels.musicLabel')}
+              </span>
+              <input
+                ref={musicInputRef}
+                type="file"
+                accept=".mp3,.wav,.mp4,.m4a,.aac,.ogg,audio/*,video/mp4"
+                aria-label={t('reels.musicLabel')}
+                onChange={(e) => {
+                  applyMusicFile(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+                className="hidden"
+              />
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => musicInputRef.current?.click()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    musicInputRef.current?.click();
+                  }
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setMusicDragOver(true);
+                }}
+                onDragLeave={() => setMusicDragOver(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setMusicDragOver(false);
+                  applyMusicFile(e.dataTransfer.files?.[0]);
+                }}
+                className={`flex min-h-[124px] cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed p-3.5 text-center transition ${
+                  musicDragOver
+                    ? 'border-[#F5B73B] bg-[#F5B73B]/10'
+                    : 'border-line bg-elevated/60 hover:border-[#F5B73B]/60'
+                }`}
+              >
+                {musicFile ? (
+                  <div className="flex items-center gap-3 w-full text-left">
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#F5B73B]/15 text-[#F5B73B]">
+                      <Music className="h-5 w-5" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-primary truncate">
+                        {musicFile.name}
+                      </p>
+                      <p className="text-[11px] text-emerald-400 tabular-nums">
+                        {(musicFile.size / (1024 * 1024)).toFixed(2)} MB
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={t('common.delete')}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setMusicFile(null);
+                      }}
+                      className="rounded-lg p-1 text-muted hover:bg-surface hover:text-red-400"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <Music className="h-6 w-6 text-[#F5B73B] mb-1.5" />
+                    <span className="text-xs text-muted leading-snug">
+                      {t('reels.musicHint')}
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Quote Textarea */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label
+                htmlFor="reels-quote"
+                className="block text-xs font-semibold uppercase tracking-wide text-muted"
+              >
+                {t('reels.quoteLabel')}
+              </label>
+              <span className="text-[11px] text-muted tabular-nums">{quote.length} / 1500</span>
+            </div>
+            <textarea
+              id="reels-quote"
+              rows={4}
+              maxLength={1500}
+              required
+              value={quote}
+              onChange={(e) => setQuote(e.target.value)}
+              placeholder={t('reels.quotePlaceholder')}
+              className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary placeholder:text-muted/60 focus:border-[#F27B35] focus:outline-none resize-y"
+            />
+            <p className="mt-1 text-[11px] text-muted">{t('reels.noPageHint')}</p>
+          </div>
+
+          {/* Book Title & Author */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="reels-book-title"
+                className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
+              >
+                {t('reels.bookTitleLabel')}
+              </label>
+              <input
+                id="reels-book-title"
+                type="text"
+                required
+                maxLength={255}
+                value={bookTitle}
+                onChange={(e) => setBookTitle(e.target.value)}
+                placeholder={t('reels.bookTitlePlaceholder')}
+                className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary placeholder:text-muted/60 focus:border-[#F27B35] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="reels-author"
+                className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
+              >
+                {t('reels.authorLabel')}
+              </label>
+              <input
+                id="reels-author"
+                type="text"
+                required
+                maxLength={255}
+                value={author}
+                onChange={(e) => setAuthor(e.target.value)}
+                placeholder={t('reels.authorPlaceholder')}
+                className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary placeholder:text-muted/60 focus:border-[#F27B35] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Duration Slider & Music Start Offset */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center rounded-xl border border-line bg-elevated/50 p-4">
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label
+                  htmlFor="reels-duration"
+                  className="text-xs font-semibold uppercase tracking-wide text-muted"
+                >
+                  {t('reels.durationLabel')}
+                </label>
+                <span className="rounded-md bg-[#F27B35]/15 px-2 py-0.5 text-xs font-bold text-[#F5B73B] tabular-nums">
+                  {t('reels.durationValue', { sec: duration })}
+                </span>
+              </div>
+              <input
+                id="reels-duration"
+                type="range"
+                min={7}
+                max={15}
+                step={1}
+                value={duration}
+                onChange={(e) => setDuration(Number(e.target.value))}
+                className="w-full accent-[#F27B35] cursor-pointer"
+              />
+              <div className="flex justify-between text-[10px] text-muted tabular-nums mt-0.5">
+                <span>7s</span>
+                <span>10s</span>
+                <span>15s</span>
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="reels-music-start"
+                className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
+              >
+                {t('reels.musicStartLabel')}
+              </label>
+              <input
+                id="reels-music-start"
+                type="number"
+                min={0}
+                max={3600}
+                step={1}
+                value={musicStart}
+                onChange={(e) => setMusicStart(e.target.value)}
+                className="w-full rounded-xl border border-line bg-surface px-3.5 py-2 text-sm text-primary tabular-nums focus:border-[#F27B35] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Caption Editor */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label
+                htmlFor="reels-caption"
+                className="block text-xs font-semibold uppercase tracking-wide text-muted"
+              >
+                {t('reels.captionLabel')}
+              </label>
+              {captionTouched && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCaptionTouched(false);
+                    setCaption(buildCaptionTemplate(quote, bookTitle, author));
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#F5B73B] hover:underline"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  {t('reels.captionResetBtn')}
+                </button>
+              )}
+            </div>
+            <textarea
+              id="reels-caption"
+              rows={4}
+              maxLength={2200}
+              value={caption}
+              onChange={(e) => {
+                setCaptionTouched(true);
+                setCaption(e.target.value);
+              }}
+              className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-[#F27B35] focus:outline-none resize-y"
+            />
+          </div>
+
+          {/* Primary Generate CTA */}
+          <button
+            type="submit"
+            disabled={submitting}
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#F27B35] to-[#F5B73B] px-5 py-3 text-sm font-bold text-[#140D08] shadow-lg transition hover:brightness-105 disabled:opacity-50"
+          >
+            {submitting ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                {t('reels.generatingBtn')}
+              </>
+            ) : (
+              <>
+                <Sparkles className="h-4 w-4" />
+                {t('reels.generateBtn')}
+              </>
+            )}
+          </button>
+        </form>
+
+        {/* RIGHT COLUMN: 9:16 Vertical Preview & Instagram Publish */}
+        <div className="lg:col-span-5 rounded-2xl border border-line bg-surface p-5 sm:p-6 space-y-5">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-serif text-lg font-bold text-primary">
+              {t('reels.previewTitle')}
+            </h3>
+            {activeJob ? (
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${statusBadgeClass(
+                  activeJob.status
+                )}`}
+              >
+                {(activeJob.status === 'queued' ||
+                  activeJob.status === 'rendering' ||
+                  activeJob.status === 'publishing') && (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                )}
+                {t(`reels.status.${activeJob.status}`)}
+              </span>
+            ) : (
+              <span className="rounded-full border border-[#F27B35]/35 bg-[#F27B35]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[#F5B73B]">
+                {t('reels.liveStyleBadge')}
+              </span>
+            )}
+          </div>
+
+          {/* 9:16 Vertical Stage */}
+          <div className="mx-auto w-full max-w-[310px] aspect-[9/16] overflow-hidden rounded-3xl border border-[#F27B35]/35 bg-[#140D08] shadow-2xl relative flex flex-col justify-center">
+            {activeJob && (activeJob.status === 'ready' || activeJob.status === 'published') && activeJob.video_url ? (
+              <video
+                key={activeJob.video_url}
+                src={activeJob.video_url}
+                controls
+                playsInline
+                preload="metadata"
+                className="h-full w-full object-cover"
+              />
+            ) : activeJob && (activeJob.status === 'queued' || activeJob.status === 'rendering') ? (
+              <div className="flex flex-col items-center justify-center gap-4 px-6 text-center">
+                <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[#F27B35]/40 bg-[#F27B35]/15 text-[#F5B73B]">
+                  <Loader2 className="h-7 w-7 animate-spin" />
+                </div>
+                <p className="font-serif text-lg font-bold text-[#FAF3EB]">
+                  {t(`reels.status.${activeJob.status}`)}
+                </p>
+                <p className="text-xs text-[#C4AC94] leading-relaxed">
+                  {t('reels.renderingWait')}
+                </p>
+              </div>
+            ) : (
+              /* Live Editorial Brand Style Preview (Dark Obsidian #140D08 + Amber #F27B35/#F5B73B, NO page number) */
+              <div className="relative h-full w-full flex flex-col items-center justify-center p-5 text-center">
+                {imagePreviewUrl && (
+                  <img
+                    src={imagePreviewUrl}
+                    alt=""
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-25 blur-sm"
+                  />
+                )}
+                <div className="relative z-10 w-full rounded-2xl border border-[#F27B35]/40 bg-[#140D08]/80 px-5 py-7 backdrop-blur-sm space-y-4">
+                  <div className="mx-auto h-1 w-10 rounded-full bg-[#F5B73B]" />
+                  <p className="font-serif text-3xl leading-none text-[#F27B35]">“</p>
+                  <p className="font-serif text-sm sm:text-base font-semibold text-[#FAF3EB] leading-relaxed line-clamp-6">
+                    {quote.trim() || t('reels.quotePlaceholder')}
+                  </p>
+                  <div className="mx-auto h-px w-12 bg-[#F27B35]/60" />
+                  <p className="text-xs font-bold text-[#F5B73B] tracking-wide">
+                    «{bookTitle.trim() || t('reels.bookTitlePlaceholder')}»
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Error Notice */}
+          {activeJob?.error_message && (
+            <div
+              role="alert"
+              className="rounded-xl border border-red-500/35 bg-red-500/10 p-3 text-xs text-red-400 break-words"
+            >
+              {activeJob.error_message}
+            </div>
+          )}
+
+          {/* Published Media ID Pill */}
+          {activeJob?.status === 'published' && activeJob.ig_media_id && (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-400">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                {t('reels.publishedBadge')}
+              </span>
+              <span className="font-mono text-[11px] text-primary">
+                {t('reels.igMediaIdLabel')} {activeJob.ig_media_id}
+              </span>
+            </div>
+          )}
+
+          {/* Download & Publish Actions */}
+          {activeJob?.video_url && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <a
+                  href={activeJob.video_url}
+                  download={`reel-${activeJob.id.slice(0, 8)}.mp4`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-line bg-elevated px-4 py-2.5 text-xs font-semibold text-primary transition hover:border-[#F5B73B] hover:text-[#F5B73B]"
+                >
+                  <Download className="h-4 w-4" />
+                  {t('reels.downloadBtn')}
+                </a>
+
+                {activeJob.status === 'ready' && (
+                  <button
+                    type="button"
+                    disabled={publishing}
+                    onClick={() => setPublishConfirmOpen(true)}
+                    className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#F27B35] to-[#F5B73B] px-4 py-2.5 text-xs font-bold text-[#140D08] shadow-sm transition hover:brightness-105 disabled:opacity-50"
+                  >
+                    <Instagram className="h-4 w-4" />
+                    {t('reels.publishBtn')}
+                  </button>
+                )}
+              </div>
+
+              {/* Inline Confirmation Box before Publishing to Instagram */}
+              {publishConfirmOpen && activeJob.status === 'ready' && (
+                <div className="rounded-xl border border-[#F27B35]/40 bg-[#F27B35]/10 p-4 space-y-3">
+                  <p className="text-xs font-bold text-primary">
+                    {t('reels.publishConfirmTitle')}
+                  </p>
+                  <p className="text-xs text-muted leading-relaxed">
+                    {t('reels.publishConfirmBody')}
+                  </p>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={publishing}
+                      onClick={() => setPublishConfirmOpen(false)}
+                      className="rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-primary"
+                    >
+                      {t('common.cancel')}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={publishing}
+                      onClick={() => void handleConfirmPublish()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#F27B35] px-3.5 py-1.5 text-xs font-bold text-[#140D08] hover:brightness-110 disabled:opacity-50"
+                    >
+                      {publishing ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Send className="h-3.5 w-3.5" />
+                      )}
+                      {t('reels.publishConfirmYes')}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Compact Recent Reels History */}
+      <section className="rounded-2xl border border-line bg-surface p-5 sm:p-6 space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="font-serif text-lg font-bold text-primary">
+            {t('reels.recentTitle')}
+          </h3>
+          <span className="text-xs text-muted tabular-nums">{jobs.length}</span>
+        </div>
+
+        {jobs.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-line bg-elevated/40 px-4 py-8 text-center text-xs sm:text-sm text-muted flex flex-col items-center gap-2">
+            <Upload className="h-5 w-5 text-muted" />
+            <p>{t('reels.recentEmpty')}</p>
+          </div>
+        ) : (
+          <div className="divide-y divide-line rounded-xl border border-line overflow-hidden">
+            {jobs.map((job) => {
+              const isSelected = activeJob?.id === job.id;
+              return (
+                <div
+                  key={job.id}
+                  className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 text-xs transition ${
+                    isSelected ? 'bg-[#F27B35]/10' : 'hover:bg-elevated/40'
+                  }`}
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${statusBadgeClass(
+                          job.status
+                        )}`}
+                      >
+                        {t(`reels.status.${job.status}`)}
+                      </span>
+                      <span className="font-serif text-sm font-bold text-primary truncate">
+                        «{job.book_title}»
+                      </span>
+                      <span className="text-muted truncate">— {job.author}</span>
+                    </div>
+                    <p className="text-muted line-clamp-1">“{job.quote}”</p>
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted tabular-nums">
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="h-3 w-3" />
+                        {formatShortTimestamp(job.created_at, lang)}
+                      </span>
+                      {job.ig_media_id && (
+                        <span className="font-mono text-emerald-400">
+                          {t('reels.igMediaIdLabel')} {job.ig_media_id}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleSelectHistoryJob(job)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-elevated px-3 py-1.5 text-xs font-semibold text-primary transition hover:border-[#F27B35] hover:text-[#F5B73B]"
+                    >
+                      <Play className="h-3 w-3 fill-current" />
+                      {t('reels.previewBtn')}
+                    </button>
+                    {job.video_url && (
+                      <a
+                        href={job.video_url}
+                        download={`reel-${job.id.slice(0, 8)}.mp4`}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label={t('reels.downloadBtn')}
+                        className="rounded-lg border border-line bg-elevated p-1.5 text-muted hover:border-[#F5B73B] hover:text-[#F5B73B]"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                      </a>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+};

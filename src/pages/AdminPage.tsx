@@ -997,6 +997,8 @@ export const AdminPage: React.FC = () => {
                 <tbody className="divide-y divide-line">
                   {usersList.map((item) => {
                     const isSelf = user?.id === item.id;
+                    const isTargetSuperAdmin = item.role === 'super_admin';
+                    const canModifyTarget = !isSelf && (!isTargetSuperAdmin || user?.role === 'super_admin');
                     return (
                       <tr key={item.id} className="hover:bg-elevated/30">
                         <td className="px-4 py-3">
@@ -1039,12 +1041,18 @@ export const AdminPage: React.FC = () => {
                           <div className="flex flex-wrap gap-1.5">
                             <span
                               className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                                item.role === 'admin'
-                                  ? 'bg-accent/15 text-accent'
-                                  : 'bg-elevated text-muted'
+                                item.role === 'super_admin'
+                                  ? 'bg-amber-500/20 text-amber-400 border border-amber-500/35'
+                                  : item.role === 'admin'
+                                    ? 'bg-accent/15 text-accent'
+                                    : 'bg-elevated text-muted'
                               }`}
                             >
-                              {item.role === 'admin' ? t('admin.roleAdmin') : t('admin.roleUser')}
+                              {item.role === 'super_admin'
+                                ? t('admin.roleSuperAdmin')
+                                : item.role === 'admin'
+                                  ? t('admin.roleAdmin')
+                                  : t('admin.roleUser')}
                             </span>
                             <span
                               className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
@@ -1061,7 +1069,7 @@ export const AdminPage: React.FC = () => {
                           <div className="flex flex-wrap items-center justify-end gap-1.5">
                             <button
                               type="button"
-                              disabled={isSelf}
+                              disabled={!canModifyTarget || isTargetSuperAdmin}
                               onClick={() => void handleToggleUserRole(item)}
                               className="inline-flex items-center gap-1 rounded-lg border border-line bg-elevated px-2.5 py-1.5 text-xs font-semibold text-primary transition hover:border-accent hover:text-accent disabled:opacity-35 disabled:cursor-not-allowed"
                             >
@@ -1079,7 +1087,7 @@ export const AdminPage: React.FC = () => {
                             </button>
                             <button
                               type="button"
-                              disabled={isSelf}
+                              disabled={!canModifyTarget}
                               onClick={() => void handleToggleUserActive(item)}
                               className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition disabled:opacity-35 disabled:cursor-not-allowed ${
                                 item.is_active

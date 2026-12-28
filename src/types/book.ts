@@ -14,18 +14,29 @@ export type ActiveView =
   | 'want_to_read'
   | 'completed'
   | 'reserve'
-  | 'admin';
+  | 'admin'
+  | 'reels';
 
 export type ThemeMode = 'dark' | 'light';
+
+export type UserRole = 'user' | 'admin' | 'super_admin';
 
 export interface AuthUser {
   id: string;
   email: string;
   full_name: string;
   avatar_url: string | null;
-  role: 'user' | 'admin';
+  role: UserRole;
   is_active?: boolean;
   daily_page_goal: number;
+}
+
+export function isAdminRole(role?: string | null): boolean {
+  return role === 'admin' || role === 'super_admin';
+}
+
+export function isSuperAdminRole(role?: string | null): boolean {
+  return role === 'super_admin';
 }
 
 export interface QuoteItem {
