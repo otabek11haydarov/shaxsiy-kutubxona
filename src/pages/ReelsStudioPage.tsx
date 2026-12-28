@@ -28,6 +28,7 @@ import {
   fetchReelJobs,
   generateReelJob,
   publishReelJob,
+  publishReelTelegramJob,
   uploadReadyReelVideo,
 } from '../services/api';
 
@@ -92,7 +93,9 @@ export const ReelsStudioPage: React.FC = () => {
   const [jobs, setJobs] = useState<ReelJobItem[]>([]);
   const [jobsLoading, setJobsLoading] = useState(false);
   const [activeJob, setActiveJob] = useState<ReelJobItem | null>(null);
-  const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
+  const [publishTarget, setPublishTarget] = useState<'instagram' | 'telegram' | 'both' | null>(
+    null
+  );
   const [publishing, setPublishing] = useState(false);
 
   const videoInputRef = useRef<HTMLInputElement | null>(null);
@@ -219,7 +222,7 @@ export const ReelsStudioPage: React.FC = () => {
     setReadyVideoFile(file);
     setReadyVideoPreviewUrl(URL.createObjectURL(file));
     setShowLocalVideoPreview(true);
-    setPublishConfirmOpen(false);
+    setPublishTarget(null);
   };
 
   const handleUploadSubmit = async (e: React.FormEvent) => {
@@ -262,6 +265,8 @@ export const ReelsStudioPage: React.FC = () => {
         status: res.status,
         video_url: res.video_url,
         ig_media_id: null,
+        tg_message_id: null,
+        tg_published_at: null,
         error_message: null,
         created_at: nowIso,
         updated_at: nowIso,
@@ -270,7 +275,7 @@ export const ReelsStudioPage: React.FC = () => {
       setShowLocalVideoPreview(false);
       setActiveJob(uploadedJob);
       setJobs((prev) => [uploadedJob, ...prev.filter((j) => j.id !== uploadedJob.id)]);
-      setPublishConfirmOpen(false);
+      setPublishTarget(null);
       pushToast(t('reels.toastUploaded'), 'success');
     } catch (err) {
       const msg = err instanceof ApiError ? err.detail : t('admin.errGeneric');
@@ -352,6 +357,8 @@ export const ReelsStudioPage: React.FC = () => {
         status: res.status,
         video_url: null,
         ig_media_id: null,
+        tg_message_id: null,
+        tg_published_at: null,
         error_message: null,
         created_at: nowIso,
         updated_at: nowIso,
@@ -359,7 +366,7 @@ export const ReelsStudioPage: React.FC = () => {
       prevStatusRef.current = res.status;
       setActiveJob(optimisticJob);
       setJobs((prev) => [optimisticJob, ...prev.filter((j) => j.id !== optimisticJob.id)]);
-      setPublishConfirmOpen(false);
+      setPublishTarget(null);
       pushToast(t('reels.toastQueued'), 'info');
     } catch (err) {
       const msg = err instanceof ApiError ? err.detail : t('admin.errGeneric');
@@ -371,26 +378,48 @@ export const ReelsStudioPage: React.FC = () => {
   };
 
   const handleConfirmPublish = async () => {
-    if (!activeJob || activeJob.status !== 'ready') return;
+    if (!activeJob || !activeJob.video_url || !publishTarget) return;
     setPublishing(true);
+    const finalCaption = caption.trim() || activeJob.caption || '';
+    let workingJob: ReelJobItem = { ...activeJob, caption: finalCaption };
+
     try {
-      const finalCaption = caption.trim() || activeJob.caption || '';
-      const res = await publishReelJob(activeJob.id, finalCaption);
-      const updated: ReelJobItem = {
-        ...activeJob,
-        status: res.status,
-        ig_media_id: res.ig_media_id,
-        caption: finalCaption,
-        error_message: null,
-      };
-      setActiveJob(updated);
-      setJobs((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
-      setPublishConfirmOpen(false);
-      pushToast(t('reels.toastPublished'), 'success');
+      if (publishTarget === 'instagram' || publishTarget === 'both') {
+        const igRes = await publishReelJob(workingJob.id, finalCaption);
+        workingJob = {
+          ...workingJob,
+          status: igRes.status,
+          ig_media_id: igRes.ig_media_id,
+          error_message: null,
+        };
+        setActiveJob(workingJob);
+        setJobs((prev) => prev.map((j) => (j.id === workingJob.id ? workingJob : j)));
+      }
+
+      if (publishTarget === 'telegram' || publishTarget === 'both') {
+        const tgRes = await publishReelTelegramJob(workingJob.id, finalCaption);
+        workingJob = {
+          ...workingJob,
+          tg_message_id: tgRes.tg_message_id,
+          tg_published_at: new Date().toISOString(),
+          error_message: null,
+        };
+        setActiveJob(workingJob);
+        setJobs((prev) => prev.map((j) => (j.id === workingJob.id ? workingJob : j)));
+      }
+
+      setPublishTarget(null);
+      if (publishTarget === 'both') {
+        pushToast(t('reels.toastPublishedBoth'), 'success');
+      } else if (publishTarget === 'telegram') {
+        pushToast(t('reels.toastPublishedTelegram'), 'success');
+      } else {
+        pushToast(t('reels.toastPublished'), 'success');
+      }
     } catch (err) {
       const msg = err instanceof ApiError ? err.detail : t('admin.errGeneric');
       pushToast(msg, 'error');
-      // Refresh job so error_message is shown cleanly
+      // Refresh job so latest persisted IDs and error_message are shown cleanly
       try {
         const fresh = await fetchReelJob(activeJob.id);
         setActiveJob(fresh);
@@ -407,7 +436,7 @@ export const ReelsStudioPage: React.FC = () => {
     prevStatusRef.current = job.status;
     setShowLocalVideoPreview(false);
     setActiveJob(job);
-    setPublishConfirmOpen(false);
+    setPublishTarget(null);
     if (job.caption) {
       setCaption(job.caption);
       setCaptionTouched(true);
@@ -1173,16 +1202,31 @@ export const ReelsStudioPage: React.FC = () => {
             </div>
           )}
 
-          {/* Published Media ID Pill */}
-          {activeJob?.status === 'published' && activeJob.ig_media_id && (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-xs">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-400">
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-                {t('reels.publishedBadge')}
-              </span>
-              <span className="font-mono text-[11px] text-primary">
-                {t('reels.igMediaIdLabel')} {activeJob.ig_media_id}
-              </span>
+          {/* Published Channel Status Pills (Instagram & Telegram) */}
+          {(activeJob?.ig_media_id || activeJob?.tg_message_id) && (
+            <div className="space-y-2">
+              {activeJob.ig_media_id && (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-400">
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    {t('reels.publishedBadge')}
+                  </span>
+                  <span className="font-mono text-[11px] text-primary">
+                    {t('reels.igMediaIdLabel')} {activeJob.ig_media_id}
+                  </span>
+                </div>
+              )}
+              {activeJob.tg_message_id && (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-sky-500/35 bg-sky-500/10 px-3.5 py-2.5 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-sky-400">
+                    <Send className="h-3.5 w-3.5 shrink-0" />
+                    {t('reels.publishedTelegramBadge')}
+                  </span>
+                  <span className="font-mono text-[11px] text-primary">
+                    {t('reels.tgMessageIdLabel')} {activeJob.tg_message_id}
+                  </span>
+                </div>
+              )}
             </div>
           )}
 
@@ -1190,44 +1234,79 @@ export const ReelsStudioPage: React.FC = () => {
           {activeJob?.video_url && (
             <div className="space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <a
-                  href={activeJob.video_url}
-                  download={`reel-${activeJob.id.slice(0, 8)}.mp4`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-line bg-elevated px-4 py-2.5 text-xs font-semibold text-primary transition hover:border-[#F5B73B] hover:text-[#F5B73B]"
-                >
-                  <Download className="h-4 w-4" />
-                  {t('reels.downloadBtn')}
-                </a>
-
-                {activeJob.status === 'ready' && (
+                {activeJob.status === 'ready' && !activeJob.ig_media_id && (
                   <button
                     type="button"
                     disabled={publishing}
-                    onClick={() => setPublishConfirmOpen(true)}
+                    onClick={() => setPublishTarget('instagram')}
                     className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#F27B35] to-[#F5B73B] px-4 py-2.5 text-xs font-bold text-[#140D08] shadow-sm transition hover:brightness-105 disabled:opacity-50"
                   >
                     <Instagram className="h-4 w-4" />
                     {t('reels.publishBtn')}
                   </button>
                 )}
+
+                {(activeJob.status === 'ready' || activeJob.status === 'published') &&
+                  !activeJob.tg_message_id && (
+                    <button
+                      type="button"
+                      disabled={publishing}
+                      onClick={() => setPublishTarget('telegram')}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl border border-sky-500/45 bg-sky-500/15 px-4 py-2.5 text-xs font-bold text-sky-300 shadow-sm transition hover:bg-sky-500/25 disabled:opacity-50"
+                    >
+                      <Send className="h-4 w-4" />
+                      {t('reels.publishTelegramBtn')}
+                    </button>
+                  )}
+
+                {activeJob.status === 'ready' &&
+                  !activeJob.ig_media_id &&
+                  !activeJob.tg_message_id && (
+                    <button
+                      type="button"
+                      disabled={publishing}
+                      onClick={() => setPublishTarget('both')}
+                      className="sm:col-span-2 inline-flex items-center justify-center gap-2 rounded-xl border border-[#F5B73B]/45 bg-[#F27B35]/15 px-4 py-2.5 text-xs font-bold text-[#F5B73B] transition hover:bg-[#F27B35]/25 disabled:opacity-50"
+                    >
+                      <Sparkles className="h-4 w-4" />
+                      {t('reels.publishBothBtn')}
+                    </button>
+                  )}
+
+                <a
+                  href={activeJob.video_url}
+                  download={`reel-${activeJob.id.slice(0, 8)}.mp4`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="sm:col-span-2 inline-flex items-center justify-center gap-2 rounded-xl border border-line bg-elevated px-4 py-2.5 text-xs font-semibold text-primary transition hover:border-[#F5B73B] hover:text-[#F5B73B]"
+                >
+                  <Download className="h-4 w-4" />
+                  {t('reels.downloadBtn')}
+                </a>
               </div>
 
-              {/* Inline Confirmation Box before Publishing to Instagram */}
-              {publishConfirmOpen && activeJob.status === 'ready' && (
+              {/* Inline Confirmation Box before Publishing */}
+              {publishTarget && (
                 <div className="rounded-xl border border-[#F27B35]/40 bg-[#F27B35]/10 p-4 space-y-3">
                   <p className="text-xs font-bold text-primary">
-                    {t('reels.publishConfirmTitle')}
+                    {publishTarget === 'both'
+                      ? t('reels.publishBothConfirmTitle')
+                      : publishTarget === 'telegram'
+                        ? t('reels.publishTelegramConfirmTitle')
+                        : t('reels.publishConfirmTitle')}
                   </p>
                   <p className="text-xs text-muted leading-relaxed">
-                    {t('reels.publishConfirmBody')}
+                    {publishTarget === 'both'
+                      ? t('reels.publishBothConfirmBody')
+                      : publishTarget === 'telegram'
+                        ? t('reels.publishTelegramConfirmBody')
+                        : t('reels.publishConfirmBody')}
                   </p>
                   <div className="flex items-center justify-end gap-2">
                     <button
                       type="button"
                       disabled={publishing}
-                      onClick={() => setPublishConfirmOpen(false)}
+                      onClick={() => setPublishTarget(null)}
                       className="rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-primary"
                     >
                       {t('common.cancel')}
@@ -1299,8 +1378,15 @@ export const ReelsStudioPage: React.FC = () => {
                         {formatShortTimestamp(job.created_at, lang)}
                       </span>
                       {job.ig_media_id && (
-                        <span className="font-mono text-emerald-400">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-400">
+                          <Instagram className="h-2.5 w-2.5" />
                           {t('reels.igMediaIdLabel')} {job.ig_media_id}
+                        </span>
+                      )}
+                      {job.tg_message_id && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/35 bg-sky-500/10 px-2 py-0.5 font-mono text-[10px] text-sky-400">
+                          <Send className="h-2.5 w-2.5" />
+                          {t('reels.tgMessageIdLabel')} {job.tg_message_id}
                         </span>
                       )}
                     </div>

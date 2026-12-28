@@ -31,12 +31,14 @@ from app.schemas.reels import (
     ReelJobRead,
     ReelPublishRequest,
     ReelPublishResponse,
+    ReelTelegramPublishResponse,
     ReelUploadResponse,
 )
 from app.services.reels_service import (
     MAX_REEL_UPLOAD_BYTES,
     build_default_caption,
     publish_instagram_reel,
+    publish_telegram_video,
     render_book_reel,
     upload_to_supabase_storage,
 )
@@ -64,6 +66,8 @@ def _serialize_reel_job(job: ReelJob) -> ReelJobRead:
         status=job.status,
         video_url=job.video_url,
         ig_media_id=job.ig_media_id,
+        tg_message_id=job.tg_message_id,
+        tg_published_at=job.tg_published_at,
         error_message=job.error_message,
         created_at=job.created_at,
         updated_at=job.updated_at,
@@ -173,6 +177,7 @@ async def process_reel_generation_job(
         raw_err = str(exc) or type(exc).__name__
         for secret in (
             settings.ig_access_token,
+            settings.telegram_bot_token,
             settings.effective_supabase_service_key,
             settings.jwt_secret_key,
         ):
@@ -247,6 +252,7 @@ async def upload_ready_reel(
         err_msg = str(exc) or "Videoni Supabase Storage'ga yuklab bo'lmadi."
         for secret in (
             settings.ig_access_token,
+            settings.telegram_bot_token,
             settings.effective_supabase_service_key,
             settings.jwt_secret_key,
         ):
@@ -463,3 +469,67 @@ async def publish_reel_job(
     await db.commit()
 
     return ReelPublishResponse(status=job.status, ig_media_id=ig_media_id)
+
+
+@router.post("/jobs/{job_id}/publish-telegram", response_model=ReelTelegramPublishResponse)
+async def publish_reel_job_telegram(
+    job_id: uuid.UUID,
+    payload: ReelPublishRequest | None = None,
+    db: AsyncSession = Depends(get_db),
+) -> ReelTelegramPublishResponse:
+    job = (await db.execute(select(ReelJob).where(ReelJob.id == job_id))).scalar_one_or_none()
+    if job is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Reel topshirig'i topilmadi.",
+        )
+
+    if not job.video_url or job.status not in {
+        ReelJobStatus.ready.value,
+        ReelJobStatus.published.value,
+    }:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Faqat tayyor (ready) holatidagi va video havolasi mavjud Reel ni Telegram'ga joylash mumkin.",
+        )
+
+    if payload is not None and payload.caption is not None:
+        job.caption = payload.caption.strip()
+
+    settings = get_settings()
+    try:
+        tg_message_id = await publish_telegram_video(
+            settings.telegram_bot_token,
+            settings.telegram_channel_id,
+            job.video_url,
+            job.caption or "",
+        )
+    except Exception as exc:
+        err_msg = str(exc) or "Telegram kanalga yuborishda xatolik yuz berdi."
+        for secret in (
+            settings.telegram_bot_token,
+            settings.ig_access_token,
+            settings.effective_supabase_service_key,
+            settings.jwt_secret_key,
+        ):
+            if secret and secret.strip():
+                err_msg = err_msg.replace(secret.strip(), "[REDACTED]")
+        job.error_message = err_msg[:2000]
+        job.updated_at = datetime.now(timezone.utc)
+        await db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=err_msg,
+        ) from exc
+
+    now = datetime.now(timezone.utc)
+    job.tg_message_id = str(tg_message_id)
+    job.tg_published_at = now
+    job.error_message = None
+    job.updated_at = now
+    await db.commit()
+
+    return ReelTelegramPublishResponse(
+        status="published_telegram",
+        tg_message_id=str(tg_message_id),
+    )

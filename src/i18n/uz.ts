@@ -606,6 +606,16 @@ export const uz = {
   'reels.errVideoSize': 'Video hajmi 50 MB dan oshmasligi kerak.',
   'reels.errVideoRequired': 'Iltimos, yuklash uchun .mp4 video faylni tanlang.',
   'reels.toastUploaded': "Video yuklandi! Endi Instagram'ga joylashingiz mumkin.",
+  'reels.publishTelegramBtn': "Telegram'ga joylash",
+  'reels.publishBothBtn': 'Ikkalasiga ham joylash',
+  'reels.publishTelegramConfirmTitle': 'Telegram kanalga joylashni tasdiqlang',
+  'reels.publishTelegramConfirmBody': 'Ushbu Reel video joriy tavsif (maks. 1024 belgi) bilan Telegram kanalingizga yuboriladi.',
+  'reels.publishBothConfirmTitle': "Instagram va Telegram'ga joylashni tasdiqlang",
+  'reels.publishBothConfirmBody': "Ushbu Reel rasmiy Instagram Graph API va Telegram kanalingizga joylanadi.",
+  'reels.publishedTelegramBadge': 'Telegram kanalga joylandi',
+  'reels.tgMessageIdLabel': 'TG Msg ID:',
+  'reels.toastPublishedTelegram': 'Reel Telegram kanalga muvaffaqiyatli joylandi!',
+  'reels.toastPublishedBoth': "Reel Instagram va Telegram'ga muvaffaqiyatli joylandi!",
 } as const;
 
 export type TranslationKey = keyof typeof uz;

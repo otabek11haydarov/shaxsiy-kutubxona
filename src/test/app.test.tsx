@@ -1117,6 +1117,9 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
       if (url.endsWith('/reels/jobs/reel-job-uploaded/publish') && method === 'POST') {
         return jsonResponse({ status: 'published', ig_media_id: '17999888777666' });
       }
+      if (url.endsWith('/reels/jobs/reel-job-uploaded/publish-telegram') && method === 'POST') {
+        return jsonResponse({ status: 'published_telegram', tg_message_id: '554433' });
+      }
       return jsonResponse({}, 404);
     });
 
@@ -1150,11 +1153,18 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
 
       await user.click(screen.getByRole('button', { name: /^Yuklash$/i }));
 
-      // Uploaded job becomes ready with Publish button
+      // Uploaded job becomes ready with Instagram, Telegram, and Both publish buttons
       expect(await screen.findByRole('button', { name: /Instagram'ga joylash/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Telegram'ga joylash/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Ikkalasiga ham joylash/i })).toBeInTheDocument();
+
+      // Publish to Telegram first, then Instagram
+      await user.click(screen.getByRole('button', { name: /Telegram'ga joylash/i }));
+      await user.click(screen.getByRole('button', { name: /Ha, joylash/i }));
+      expect((await screen.findAllByText(/554433/)).length).toBeGreaterThanOrEqual(1);
+
       await user.click(screen.getByRole('button', { name: /Instagram'ga joylash/i }));
       await user.click(screen.getByRole('button', { name: /Ha, joylash/i }));
-
       expect((await screen.findAllByText(/17999888777666/)).length).toBeGreaterThanOrEqual(1);
     } finally {
       URL.createObjectURL = origCreateObjectURL;

@@ -1109,6 +1109,8 @@ export interface ReelJobItem {
   status: ReelJobStatus;
   video_url: string | null;
   ig_media_id: string | null;
+  tg_message_id?: string | null;
+  tg_published_at?: string | null;
   error_message: string | null;
   created_at: string;
   updated_at: string;
@@ -1128,6 +1130,11 @@ export interface ReelUploadResponse {
 export interface ReelPublishResponse {
   status: ReelJobStatus;
   ig_media_id: string;
+}
+
+export interface ReelTelegramPublishResponse {
+  status: string;
+  tg_message_id: string;
 }
 
 async function reelsApiFetch(path: string, options: ApiFetchOptions = {}): Promise<Response> {
@@ -1216,4 +1223,22 @@ export async function publishReelJob(
     );
   }
   return (await res.json()) as ReelPublishResponse;
+}
+
+export async function publishReelTelegramJob(
+  jobId: string,
+  caption?: string
+): Promise<ReelTelegramPublishResponse> {
+  const res = await reelsApiFetch(`/reels/jobs/${jobId}/publish-telegram`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(caption !== undefined ? { caption } : {}),
+  });
+  if (!res.ok) {
+    throw new ApiError(
+      res.status,
+      await extractErrorDetail(res, 'Telegram kanalga nashr qilib bo‘lmadi.')
+    );
+  }
+  return (await res.json()) as ReelTelegramPublishResponse;
 }

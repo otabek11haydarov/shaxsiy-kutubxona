@@ -30,6 +30,8 @@ class ReelJobRead(BaseModel):
     status: str
     video_url: str | None = None
     ig_media_id: str | None = None
+    tg_message_id: str | None = None
+    tg_published_at: datetime | None = None
     error_message: str | None = None
     created_at: datetime
     updated_at: datetime
@@ -42,3 +44,8 @@ class ReelPublishRequest(BaseModel):
 class ReelPublishResponse(BaseModel):
     status: str
     ig_media_id: str
+
+
+class ReelTelegramPublishResponse(BaseModel):
+    status: str
+    tg_message_id: str

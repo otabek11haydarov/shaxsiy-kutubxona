@@ -16,7 +16,11 @@ from app.main import app
 from app.models.observability import AdminAuditLog, ErrorLog, RequestLog, UserSession
 from app.models.reels import ReelJob
 from app.models.user_shelf import User
-from app.services.reels_service import _compose_reel_assets, _get_graph_base
+from app.services.reels_service import (
+    _compose_reel_assets,
+    _get_graph_base,
+    publish_telegram_video,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -381,3 +385,168 @@ async def test_reels_upload_ready_video_and_publish(
             "ig_media_id": "17888888888888888",
         }
         mock_publish.assert_awaited_once()
+
+
+async def test_publish_telegram_video_service_payload_and_error_scrubbing():
+    captured: dict = {}
+
+    class FakeResp:
+        status_code = 200
+        text = '{"ok": true, "result": {"message_id": 4242}}'
+
+        def json(self):
+            return {"ok": True, "result": {"message_id": 4242}}
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, json=None):
+            captured["url"] = url
+            captured["json"] = json
+            return FakeResp()
+
+    long_caption = "A" * 1500
+    with patch("app.services.reels_service.httpx.AsyncClient", FakeClient):
+        msg_id = await publish_telegram_video(
+            "123456:SECRET_TG_TOKEN",
+            "@shaxsiy_kutubxona_ch",
+            "https://example.supabase.co/storage/v1/object/public/reels/demo.mp4",
+            long_caption,
+        )
+
+    assert msg_id == "4242"
+    assert captured["url"] == "https://api.telegram.org/bot123456:SECRET_TG_TOKEN/sendVideo"
+    assert captured["json"] == {
+        "chat_id": "@shaxsiy_kutubxona_ch",
+        "video": "https://example.supabase.co/storage/v1/object/public/reels/demo.mp4",
+        "caption": "A" * 1024,
+        "supports_streaming": True,
+    }
+
+    # Verify ok=false raises a clear error and scrubs bot_token
+    class FakeErrResp:
+        status_code = 400
+        text = '{"ok": false, "description": "Bad Request: chat not found 123456:SECRET_TG_TOKEN"}'
+
+        def json(self):
+            return {
+                "ok": False,
+                "description": "Bad Request: chat not found 123456:SECRET_TG_TOKEN",
+            }
+
+    class FakeErrClient(FakeClient):
+        async def post(self, url, json=None):
+            return FakeErrResp()
+
+    with patch("app.services.reels_service.httpx.AsyncClient", FakeErrClient):
+        with pytest.raises(RuntimeError) as exc_info:
+            await publish_telegram_video(
+                "123456:SECRET_TG_TOKEN",
+                "@bad_channel",
+                "https://example.supabase.co/storage/v1/object/public/reels/demo.mp4",
+                "Test",
+            )
+    assert "chat not found" in str(exc_info.value)
+    assert "SECRET_TG_TOKEN" not in str(exc_info.value)
+
+
+async def test_reels_publish_telegram_rbac_and_alongside_instagram(
+    monkeypatch: pytest.MonkeyPatch,
+    configure_reels_test_env,
+):
+    super_sub = f"pytest-tg-super-{uuid.uuid4().hex[:10]}"
+    super_email = f"pytest.tg.super.{uuid.uuid4().hex[:8]}@gmail.com"
+    admin_sub = f"pytest-tg-adm-{uuid.uuid4().hex[:10]}"
+    admin_email = f"pytest.tg.adm.{uuid.uuid4().hex[:8]}@gmail.com"
+    configure_reels_test_env["user_subs"].extend([super_sub, admin_sub])
+
+    monkeypatch.setenv("SUPER_ADMIN_EMAIL", f"nlidernomerr1@gmail.com,{super_email}")
+    monkeypatch.setenv("ADMIN_EMAILS", f"nlidernomerr1@gmail.com,{admin_email}")
+    get_settings.cache_clear()
+
+    # Non-super_admin receives 403 on POST /api/reels/jobs/{id}/publish-telegram
+    async with _make_client() as admin_client:
+        assert (
+            await _login_google(
+                admin_client,
+                sub=admin_sub,
+                email=admin_email,
+                name="TG Regular Admin",
+            )
+        ).status_code == 200
+        forbidden = await admin_client.post(
+            f"/api/reels/jobs/{uuid.uuid4()}/publish-telegram",
+            json={"caption": "Test"},
+        )
+        assert forbidden.status_code == 403
+
+    # Super Admin uploads ready video, publishes to Telegram, then ALSO publishes to Instagram
+    sample_mp4 = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"
+    async with _make_client() as super_client:
+        assert (
+            await _login_google(
+                super_client,
+                sub=super_sub,
+                email=super_email,
+                name="TG Super Admin",
+            )
+        ).status_code == 200
+
+        with patch(
+            "app.api.v1.reels.upload_to_supabase_storage",
+            side_effect=lambda _p, name: f"https://example.supabase.co/storage/v1/object/public/reels/{name}",
+        ):
+            up_res = await super_client.post(
+                "/api/reels/upload",
+                files={"video": ("tg-reel.mp4", sample_mp4, "video/mp4")},
+                data={"caption": "Telegram + IG Reel #kitob"},
+            )
+        assert up_res.status_code == 200
+        job_id = up_res.json()["job_id"]
+        configure_reels_test_env["job_ids"].append(uuid.UUID(job_id))
+
+        with patch(
+            "app.api.v1.reels.publish_telegram_video",
+            new=AsyncMock(return_value="998877"),
+        ) as mock_tg:
+            tg_res = await super_client.post(
+                f"/api/reels/jobs/{job_id}/publish-telegram",
+                json={"caption": "Yangilangan TG caption #mutolaa"},
+            )
+        assert tg_res.status_code == 200
+        assert tg_res.json() == {
+            "status": "published_telegram",
+            "tg_message_id": "998877",
+        }
+        mock_tg.assert_awaited_once()
+
+        # Existing Instagram publishing still works on the same job
+        with patch(
+            "app.api.v1.reels.publish_instagram_reel",
+            new=AsyncMock(return_value="17777777777777777"),
+        ) as mock_ig:
+            ig_res = await super_client.post(
+                f"/api/reels/jobs/{job_id}/publish",
+                json={"caption": "Yangilangan IG caption #mutolaa"},
+            )
+        assert ig_res.status_code == 200
+        assert ig_res.json() == {
+            "status": "published",
+            "ig_media_id": "17777777777777777",
+        }
+        mock_ig.assert_awaited_once()
+
+        # GET /api/reels/jobs/{job_id} returns BOTH ig_media_id and tg_message_id
+        job_res = await super_client.get(f"/api/reels/jobs/{job_id}")
+        assert job_res.status_code == 200
+        job_body = job_res.json()
+        assert job_body["ig_media_id"] == "17777777777777777"
+        assert job_body["tg_message_id"] == "998877"
+        assert job_body["tg_published_at"] is not None

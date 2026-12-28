@@ -692,3 +692,65 @@ async def publish_instagram_reel(
             return ig_media_id
     except Exception as exc:
         raise RuntimeError(_scrub_secret(str(exc), resolved_token)) from exc
+
+
+async def publish_telegram_video(
+    bot_token: str | None,
+    chat_id: str | None,
+    video_url: str,
+    caption: str = "",
+) -> str:
+    """
+    Publish a ready MP4 Reel to a Telegram channel via Bot API sendVideo.
+    Returns result.message_id as a string; raises RuntimeError with scrubbed token on error.
+    """
+    settings = get_settings()
+    resolved_token = (bot_token or settings.telegram_bot_token).strip()
+    resolved_chat_id = (chat_id or settings.telegram_channel_id).strip()
+    resolved_video_url = (video_url or "").strip()
+
+    if not resolved_token:
+        raise RuntimeError(
+            "TELEGRAM_BOT_TOKEN sozlanmagan. Render yoki backend/.env faylida TELEGRAM_BOT_TOKEN ni kiriting."
+        )
+    if not resolved_chat_id:
+        raise RuntimeError(
+            "TELEGRAM_CHANNEL_ID sozlanmagan. Render yoki backend/.env faylida TELEGRAM_CHANNEL_ID ni kiriting."
+        )
+    if not resolved_video_url:
+        raise RuntimeError("Video havolasi (video_url) topilmadi.")
+
+    payload = {
+        "chat_id": resolved_chat_id,
+        "video": resolved_video_url,
+        "caption": (caption or "")[:1024],
+        "supports_streaming": True,
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(60.0)) as client:
+            resp = await client.post(
+                f"https://api.telegram.org/bot{resolved_token}/sendVideo",
+                json=payload,
+            )
+            try:
+                data = resp.json()
+            except Exception:
+                data = None
+
+            if not isinstance(data, dict):
+                raise RuntimeError(
+                    f"Telegram API kutilmagan javob qaytardi ({resp.status_code}): {resp.text[:300]}"
+                )
+
+            if not data.get("ok"):
+                desc = str(data.get("description") or f"HTTP {resp.status_code}")
+                raise RuntimeError(f"Telegram kanalga yuborishda xatolik: {desc}")
+
+            result = data.get("result") or {}
+            message_id = result.get("message_id")
+            if message_id is None:
+                raise RuntimeError("Telegram API message_id qaytarmadi.")
+            return str(message_id)
+    except Exception as exc:
+        raise RuntimeError(_scrub_secret(str(exc), resolved_token)) from exc
