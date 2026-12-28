@@ -1137,6 +1137,13 @@ export interface ReelTelegramPublishResponse {
   tg_message_id: string;
 }
 
+export interface ReelTelegramPublishPayload {
+  caption?: string;
+  quote?: string;
+  book_title?: string;
+  author?: string;
+}
+
 async function reelsApiFetch(path: string, options: ApiFetchOptions = {}): Promise<Response> {
   const { skipUnauthorizedEvent = false, headers, ...rest } = options;
   const mergedHeaders = new Headers(headers);
@@ -1227,12 +1234,18 @@ export async function publishReelJob(
 
 export async function publishReelTelegramJob(
   jobId: string,
-  caption?: string
+  payload?: string | ReelTelegramPublishPayload
 ): Promise<ReelTelegramPublishResponse> {
+  const bodyObj: ReelTelegramPublishPayload =
+    typeof payload === 'string'
+      ? { caption: payload }
+      : payload
+        ? payload
+        : {};
   const res = await reelsApiFetch(`/reels/jobs/${jobId}/publish-telegram`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(caption !== undefined ? { caption } : {}),
+    body: JSON.stringify(bodyObj),
   });
   if (!res.ok) {
     throw new ApiError(

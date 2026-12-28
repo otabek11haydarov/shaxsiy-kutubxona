@@ -642,4 +642,6 @@ export const en: Record<TranslationKey, string> = {
   'reels.tgMessageIdLabel': 'TG Msg ID:',
   'reels.toastPublishedTelegram': 'Reel published to Telegram channel successfully!',
   'reels.toastPublishedBoth': 'Reel published to both Instagram and Telegram!',
+  'reels.optionalQuoteLabel': 'Quote Text (optional — for Telegram/Caption)',
+  'reels.telegramPreviewLabel': 'Telegram Preview (HTML format)',
 };

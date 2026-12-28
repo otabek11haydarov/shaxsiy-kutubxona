@@ -32,6 +32,112 @@ import {
   uploadReadyReelVideo,
 } from '../services/api';
 
+function stripOuterQuotes(value: string): string {
+  let s = value.trim();
+  const pairs: [string, string][] = [
+    ['«', '»'],
+    ['“', '”'],
+    ['"', '"'],
+    ['‘', '’'],
+  ];
+  for (const [l, r] of pairs) {
+    if (s.length >= 2 && s.startsWith(l) && s.endsWith(r)) {
+      s = s.slice(1, -1).trim();
+    }
+  }
+  return s;
+}
+
+function isHashtagLine(line: string): boolean {
+  const tokens = line.trim().split(/\s+/).filter(Boolean);
+  return tokens.length > 0 && tokens.every((tok) => tok.startsWith('#') && tok.length > 1);
+}
+
+interface TelegramPreviewModel {
+  quoteLine: string | null;
+  bookTitle: string | null;
+  author: string | null;
+  bodyLines: string[];
+  hashtags: string | null;
+  approxLength: number;
+}
+
+function buildTelegramPreviewModel(
+  quote: string,
+  bookTitle: string,
+  author: string,
+  caption: string
+): TelegramPreviewModel {
+  const cleanQuote = stripOuterQuotes(quote);
+  const cleanTitle = stripOuterQuotes(bookTitle);
+  const cleanAuthor = author.trim();
+  const rawCaption = caption.replace(/\r\n/g, '\n').trim();
+  const lines = rawCaption ? rawCaption.split('\n') : [];
+  const hashtagLines = lines.map((l) => l.trim()).filter((l) => isHashtagLine(l));
+  const nonHashtagLines = lines
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !isHashtagLine(l));
+
+  const hasStructuredMeta = Boolean(cleanQuote || cleanTitle);
+  let isCustomOverride = false;
+  if (hasStructuredMeta && nonHashtagLines.length > 0) {
+    const hasTemplateMarker = nonHashtagLines.some((l) => l.includes('📖'));
+    const mirrorsQuoteOnly =
+      nonHashtagLines.length === 1 &&
+      Boolean(cleanQuote) &&
+      stripOuterQuotes(nonHashtagLines[0]) === cleanQuote;
+    if (!hasTemplateMarker && !mirrorsQuoteOnly) {
+      isCustomOverride = true;
+    }
+  }
+
+  if (hasStructuredMeta && !isCustomOverride) {
+    const hashtags =
+      hashtagLines.length > 0
+        ? hashtagLines.join(' ')
+        : !rawCaption
+          ? '#kitob #mutolaa #shaxsiykutubxona #iqtibos'
+          : null;
+    const quoteLine = cleanQuote ? `«${cleanQuote}»` : null;
+    const bookText = cleanTitle
+      ? `📖 «${cleanTitle}»${cleanAuthor ? ` — ${cleanAuthor}` : ''}`
+      : cleanAuthor
+        ? `— ${cleanAuthor}`
+        : '';
+    const approxLength = [quoteLine || '', bookText, hashtags || '']
+      .filter(Boolean)
+      .join('\n\n').length;
+    return {
+      quoteLine,
+      bookTitle: cleanTitle || null,
+      author: cleanAuthor || null,
+      bodyLines: [],
+      hashtags,
+      approxLength: Math.min(1024, approxLength),
+    };
+  }
+
+  let quoteLine: string | null = null;
+  const bodyLines: string[] = [];
+  for (const ln of lines) {
+    const trimmed = ln.trim();
+    if (!quoteLine && trimmed && !isHashtagLine(trimmed) && !trimmed.startsWith('📖')) {
+      quoteLine = trimmed;
+    } else if (!isHashtagLine(trimmed) && trimmed) {
+      bodyLines.push(trimmed);
+    }
+  }
+  const hashtags = hashtagLines.length > 0 ? hashtagLines.join(' ') : null;
+  return {
+    quoteLine,
+    bookTitle: null,
+    author: null,
+    bodyLines,
+    hashtags,
+    approxLength: Math.min(1024, rawCaption.length),
+  };
+}
+
 function buildCaptionTemplate(quote: string, bookTitle: string, author: string): string {
   const q = quote.trim();
   const title = bookTitle.trim();
@@ -237,6 +343,9 @@ export const ReelsStudioPage: React.FC = () => {
     const fd = new FormData();
     fd.append('video', readyVideoFile);
     fd.append('caption', caption.trim());
+    if (quote.trim()) {
+      fd.append('quote', quote.trim());
+    }
     if (bookTitle.trim()) {
       fd.append('book_title', bookTitle.trim());
     }
@@ -251,8 +360,9 @@ export const ReelsStudioPage: React.FC = () => {
       const fallbackTitle =
         readyVideoFile.name.replace(/\.mp4$/i, '').trim() || 'Tayyor Reel';
       const resolvedTitle = bookTitle.trim() || fallbackTitle;
-      const resolvedAuthor = author.trim() || 'Shaxsiy Kutubxona';
+      const resolvedAuthor = author.trim();
       const resolvedCaption = caption.trim();
+      const resolvedQuote = quote.trim();
 
       const uploadedJob: ReelJobItem = {
         id: res.job_id,
@@ -260,7 +370,7 @@ export const ReelsStudioPage: React.FC = () => {
         user_id: null,
         book_title: resolvedTitle,
         author: resolvedAuthor,
-        quote: resolvedCaption.slice(0, 300) || resolvedTitle,
+        quote: resolvedQuote,
         caption: resolvedCaption,
         status: res.status,
         video_url: res.video_url,
@@ -397,9 +507,20 @@ export const ReelsStudioPage: React.FC = () => {
       }
 
       if (publishTarget === 'telegram' || publishTarget === 'both') {
-        const tgRes = await publishReelTelegramJob(workingJob.id, finalCaption);
+        const tgQuote = quote.trim() || workingJob.quote || '';
+        const tgBookTitle = bookTitle.trim() || workingJob.book_title || '';
+        const tgAuthor = author.trim() || workingJob.author || '';
+        const tgRes = await publishReelTelegramJob(workingJob.id, {
+          caption: finalCaption,
+          quote: tgQuote,
+          book_title: tgBookTitle,
+          author: tgAuthor,
+        });
         workingJob = {
           ...workingJob,
+          quote: tgQuote,
+          book_title: tgBookTitle || workingJob.book_title,
+          author: tgAuthor,
           tg_message_id: tgRes.tg_message_id,
           tg_published_at: new Date().toISOString(),
           error_message: null,
@@ -669,6 +790,28 @@ export const ReelsStudioPage: React.FC = () => {
                     </>
                   )}
                 </div>
+              </div>
+
+              {/* Optional Quote for Editorial Telegram HTML & Auto-Prefilled Caption */}
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label
+                    htmlFor="reels-upload-quote"
+                    className="block text-xs font-semibold uppercase tracking-wide text-muted"
+                  >
+                    {t('reels.optionalQuoteLabel')}
+                  </label>
+                  <span className="text-[11px] text-muted tabular-nums">{quote.length} / 1500</span>
+                </div>
+                <textarea
+                  id="reels-upload-quote"
+                  rows={3}
+                  maxLength={1500}
+                  value={quote}
+                  onChange={(e) => setQuote(e.target.value)}
+                  placeholder={t('reels.quotePlaceholder')}
+                  className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary placeholder:text-muted/60 focus:border-[#F27B35] focus:outline-none resize-y"
+                />
               </div>
 
               {/* Optional Book Title & Author */}
@@ -1286,47 +1429,98 @@ export const ReelsStudioPage: React.FC = () => {
               </div>
 
               {/* Inline Confirmation Box before Publishing */}
-              {publishTarget && (
-                <div className="rounded-xl border border-[#F27B35]/40 bg-[#F27B35]/10 p-4 space-y-3">
-                  <p className="text-xs font-bold text-primary">
-                    {publishTarget === 'both'
-                      ? t('reels.publishBothConfirmTitle')
-                      : publishTarget === 'telegram'
-                        ? t('reels.publishTelegramConfirmTitle')
-                        : t('reels.publishConfirmTitle')}
-                  </p>
-                  <p className="text-xs text-muted leading-relaxed">
-                    {publishTarget === 'both'
-                      ? t('reels.publishBothConfirmBody')
-                      : publishTarget === 'telegram'
-                        ? t('reels.publishTelegramConfirmBody')
-                        : t('reels.publishConfirmBody')}
-                  </p>
-                  <div className="flex items-center justify-end gap-2">
-                    <button
-                      type="button"
-                      disabled={publishing}
-                      onClick={() => setPublishTarget(null)}
-                      className="rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-primary"
-                    >
-                      {t('common.cancel')}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={publishing}
-                      onClick={() => void handleConfirmPublish()}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#F27B35] px-3.5 py-1.5 text-xs font-bold text-[#140D08] hover:brightness-110 disabled:opacity-50"
-                    >
-                      {publishing ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Send className="h-3.5 w-3.5" />
-                      )}
-                      {t('reels.publishConfirmYes')}
-                    </button>
+              {publishTarget && (() => {
+                const tgPreview =
+                  publishTarget === 'telegram' || publishTarget === 'both'
+                    ? buildTelegramPreviewModel(
+                        quote.trim() || activeJob.quote || '',
+                        bookTitle.trim() || activeJob.book_title || '',
+                        author.trim() || activeJob.author || '',
+                        caption.trim() || activeJob.caption || ''
+                      )
+                    : null;
+
+                return (
+                  <div className="rounded-xl border border-[#F27B35]/40 bg-[#F27B35]/10 p-4 space-y-3">
+                    <p className="text-xs font-bold text-primary">
+                      {publishTarget === 'both'
+                        ? t('reels.publishBothConfirmTitle')
+                        : publishTarget === 'telegram'
+                          ? t('reels.publishTelegramConfirmTitle')
+                          : t('reels.publishConfirmTitle')}
+                    </p>
+                    <p className="text-xs text-muted leading-relaxed">
+                      {publishTarget === 'both'
+                        ? t('reels.publishBothConfirmBody')
+                        : publishTarget === 'telegram'
+                          ? t('reels.publishTelegramConfirmBody')
+                          : t('reels.publishConfirmBody')}
+                    </p>
+
+                    {tgPreview && (
+                      <div className="rounded-xl border border-sky-500/35 bg-[#121922] p-3 space-y-2 text-xs text-slate-100">
+                        <div className="flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wide text-sky-400">
+                          <span className="inline-flex items-center gap-1">
+                            <Send className="h-3 w-3" />
+                            {t('reels.telegramPreviewLabel')}
+                          </span>
+                          <span className="tabular-nums text-slate-400">
+                            {tgPreview.approxLength} / 1024
+                          </span>
+                        </div>
+                        {tgPreview.quoteLine && (
+                          <blockquote className="border-l-2 border-sky-400 bg-sky-400/10 rounded-r-md px-2.5 py-1.5 text-slate-100 leading-relaxed">
+                            {tgPreview.quoteLine}
+                          </blockquote>
+                        )}
+                        {(tgPreview.bookTitle || tgPreview.author) && (
+                          <p className="leading-snug">
+                            {tgPreview.bookTitle && (
+                              <>
+                                📖 <strong>«{tgPreview.bookTitle}»</strong>
+                              </>
+                            )}
+                            {tgPreview.bookTitle && tgPreview.author ? ' — ' : ''}
+                            {tgPreview.author && <em>{tgPreview.author}</em>}
+                          </p>
+                        )}
+                        {tgPreview.bodyLines.length > 0 && (
+                          <p className="whitespace-pre-line text-slate-200 leading-relaxed">
+                            {tgPreview.bodyLines.join('\n')}
+                          </p>
+                        )}
+                        {tgPreview.hashtags && (
+                          <p className="text-sky-400 font-medium">{tgPreview.hashtags}</p>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={publishing}
+                        onClick={() => setPublishTarget(null)}
+                        className="rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-medium text-primary"
+                      >
+                        {t('common.cancel')}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={publishing}
+                        onClick={() => void handleConfirmPublish()}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#F27B35] px-3.5 py-1.5 text-xs font-bold text-[#140D08] hover:brightness-110 disabled:opacity-50"
+                      >
+                        {publishing ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Send className="h-3.5 w-3.5" />
+                        )}
+                        {t('reels.publishConfirmYes')}
+                      </button>
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
             </div>
           )}
         </div>
@@ -1369,9 +1563,13 @@ export const ReelsStudioPage: React.FC = () => {
                       <span className="font-serif text-sm font-bold text-primary truncate">
                         «{job.book_title}»
                       </span>
-                      <span className="text-muted truncate">— {job.author}</span>
+                      {job.author && <span className="text-muted truncate">— {job.author}</span>}
                     </div>
-                    <p className="text-muted line-clamp-1">“{job.quote}”</p>
+                    {(job.quote || job.caption) && (
+                      <p className="text-muted line-clamp-1">
+                        {job.quote ? `“${job.quote}”` : job.caption}
+                      </p>
+                    )}
                     <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted tabular-nums">
                       <span className="inline-flex items-center gap-1">
                         <Clock className="h-3 w-3" />

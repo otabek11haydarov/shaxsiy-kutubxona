@@ -39,6 +39,9 @@ class ReelJobRead(BaseModel):
 
 class ReelPublishRequest(BaseModel):
     caption: str | None = Field(default=None, max_length=2200)
+    quote: str | None = Field(default=None, max_length=1500)
+    book_title: str | None = Field(default=None, max_length=255)
+    author: str | None = Field(default=None, max_length=255)
 
 
 class ReelPublishResponse(BaseModel):

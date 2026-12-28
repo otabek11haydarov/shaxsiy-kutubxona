@@ -19,6 +19,7 @@ from app.models.user_shelf import User
 from app.services.reels_service import (
     _compose_reel_assets,
     _get_graph_base,
+    format_telegram_html_caption,
     publish_telegram_video,
 )
 
@@ -387,8 +388,56 @@ async def test_reels_upload_ready_video_and_publish(
         mock_publish.assert_awaited_once()
 
 
+def test_format_telegram_html_caption_escaping_structure_and_limit():
+    # 1. Structured editorial format with HTML special chars escaped
+    rendered = format_telegram_html_caption(
+        quote="Ilm <oliy> & buyuk ne'mat",
+        book_title="O'tkan <kunlar>",
+        author="A. Qodiriy & Co",
+        caption=None,
+    )
+    assert "<blockquote>«Ilm &lt;oliy&gt; &amp; buyuk ne'mat»</blockquote>" in rendered
+    assert "📖 <b>«O'tkan &lt;kunlar&gt;»</b> — <i>A. Qodiriy &amp; Co</i>" in rendered
+    assert "#kitob #mutolaa" in rendered
+    assert len(rendered) <= 1024
+
+    # 2. Author omitted cleanly when empty
+    no_author = format_telegram_html_caption(
+        quote="Sabr tagi oltin",
+        book_title="Hikmatlar",
+        author="",
+        caption="#kitob #hikmat",
+    )
+    assert "📖 <b>«Hikmatlar»</b>" in no_author
+    assert "<i>" not in no_author
+    assert "#kitob #hikmat" in no_author
+
+    # 3. Custom caption wraps first non-hashtag line in <blockquote> and escapes HTML
+    custom = format_telegram_html_caption(
+        quote=None,
+        book_title=None,
+        author=None,
+        caption="Birinchi <satr> & iqtibos\nIkkinchi izoh\n#mutolaa",
+    )
+    assert custom.startswith("<blockquote>Birinchi &lt;satr&gt; &amp; iqtibos</blockquote>")
+    assert "Ikkinchi izoh" in custom
+    assert "#mutolaa" in custom
+
+    # 4. Very long quote stays <= 1024 without splitting HTML tags
+    long_rendered = format_telegram_html_caption(
+        quote="So'z & <matn> " * 200,
+        book_title="Katta asar",
+        author="Muallif",
+        caption=None,
+    )
+    assert len(long_rendered) <= 1024
+    assert long_rendered.count("<blockquote>") == 1
+    assert long_rendered.count("</blockquote>") == 1
+    assert "📖 <b>«Katta asar»</b> — <i>Muallif</i>" in long_rendered
+
+
 async def test_publish_telegram_video_service_payload_and_error_scrubbing():
-    captured: dict = {}
+    captured_calls: list[dict] = []
 
     class FakeResp:
         status_code = 200
@@ -408,8 +457,7 @@ async def test_publish_telegram_video_service_payload_and_error_scrubbing():
             return False
 
         async def post(self, url, json=None):
-            captured["url"] = url
-            captured["json"] = json
+            captured_calls.append({"url": url, "json": json})
             return FakeResp()
 
     long_caption = "A" * 1500
@@ -422,15 +470,47 @@ async def test_publish_telegram_video_service_payload_and_error_scrubbing():
         )
 
     assert msg_id == "4242"
-    assert captured["url"] == "https://api.telegram.org/bot123456:SECRET_TG_TOKEN/sendVideo"
-    assert captured["json"] == {
+    assert captured_calls[0]["url"] == "https://api.telegram.org/bot123456:SECRET_TG_TOKEN/sendVideo"
+    assert captured_calls[0]["json"] == {
         "chat_id": "@shaxsiy_kutubxona_ch",
         "video": "https://example.supabase.co/storage/v1/object/public/reels/demo.mp4",
         "caption": "A" * 1024,
         "supports_streaming": True,
+        "parse_mode": "HTML",
     }
 
-    # Verify ok=false raises a clear error and scrubs bot_token
+    # Verify parse-error fallback retries once WITHOUT parse_mode using plain text
+    fallback_calls: list[dict] = []
+
+    class FakeParseFallbackClient(FakeClient):
+        async def post(self, url, json=None):
+            fallback_calls.append({"url": url, "json": json})
+            if len(fallback_calls) == 1:
+                class ParseErrResp:
+                    status_code = 400
+                    text = '{"ok": false, "description": "Bad Request: can\'t parse entities"}'
+
+                    def json(self):
+                        return {"ok": False, "description": "Bad Request: can't parse entities"}
+
+                return ParseErrResp()
+            return FakeResp()
+
+    with patch("app.services.reels_service.httpx.AsyncClient", FakeParseFallbackClient):
+        fb_msg_id = await publish_telegram_video(
+            "123456:SECRET_TG_TOKEN",
+            "@shaxsiy_kutubxona_ch",
+            "https://example.supabase.co/storage/v1/object/public/reels/demo.mp4",
+            "<blockquote>Salom</blockquote>",
+            plain_caption="Salom plain",
+        )
+    assert fb_msg_id == "4242"
+    assert len(fallback_calls) == 2
+    assert fallback_calls[0]["json"]["parse_mode"] == "HTML"
+    assert "parse_mode" not in fallback_calls[1]["json"]
+    assert fallback_calls[1]["json"]["caption"] == "Salom plain"
+
+    # Verify non-parse ok=false raises a clear error and scrubs bot_token
     class FakeErrResp:
         status_code = 400
         text = '{"ok": false, "description": "Bad Request: chat not found 123456:SECRET_TG_TOKEN"}'

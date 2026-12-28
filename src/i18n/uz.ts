@@ -616,6 +616,8 @@ export const uz = {
   'reels.tgMessageIdLabel': 'TG Msg ID:',
   'reels.toastPublishedTelegram': 'Reel Telegram kanalga muvaffaqiyatli joylandi!',
   'reels.toastPublishedBoth': "Reel Instagram va Telegram'ga muvaffaqiyatli joylandi!",
+  'reels.optionalQuoteLabel': 'Iqtibos matni (ixtiyoriy — Telegram/Caption uchun)',
+  'reels.telegramPreviewLabel': "Telegram ko'rinishi (HTML format)",
 } as const;
 
 export type TranslationKey = keyof typeof uz;

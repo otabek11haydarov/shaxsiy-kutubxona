@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import html
+import re
 import shutil
 import subprocess
 import threading
@@ -42,6 +44,152 @@ def build_default_caption(quote: str, book_title: str, author: str) -> str:
         f"📖 «{clean_title}» — {clean_author}\n\n"
         f"#kitob #mutolaa #shaxsiykutubxona #iqtibos"
     )
+
+
+_DEFAULT_HASHTAGS = "#kitob #mutolaa #shaxsiykutubxona #iqtibos"
+_TELEGRAM_CAPTION_LIMIT = 1024
+
+
+def _strip_wrapping_quotes(value: str) -> str:
+    s = value.strip()
+    for left, right in (("«", "»"), ("“", "”"), ('"', '"'), ("‘", "’")):
+        if len(s) >= 2 and s.startswith(left) and s.endswith(right):
+            s = s[1:-1].strip()
+    return s
+
+
+def _strip_telegram_html(value: str) -> str:
+    return html.unescape(re.sub(r"<[^>]+>", "", value or ""))
+
+
+def _is_hashtag_line(line: str) -> bool:
+    tokens = line.strip().split()
+    return bool(tokens) and all(tok.startswith("#") and len(tok) > 1 for tok in tokens)
+
+
+def format_telegram_html_caption(
+    quote: str | None,
+    book_title: str | None,
+    author: str | None,
+    caption: str | None,
+) -> str:
+    """
+    Format an editorial Telegram HTML caption (<= 1024 chars) with all dynamic text
+    safely escaped via html.escape.
+    """
+    clean_quote = _strip_wrapping_quotes((quote or "").strip())
+    clean_title = _strip_wrapping_quotes((book_title or "").strip())
+    clean_author = (author or "").strip()
+    raw_caption = (caption or "").replace("\r\n", "\n").strip()
+
+    caption_lines = raw_caption.split("\n") if raw_caption else []
+    hashtag_lines = [ln.strip() for ln in caption_lines if _is_hashtag_line(ln)]
+    non_hashtag_lines = [
+        ln.strip() for ln in caption_lines if ln.strip() and not _is_hashtag_line(ln)
+    ]
+
+    # Decide between structured editorial mode vs custom multi-line caption mode
+    has_structured_meta = bool(clean_quote or clean_title)
+    is_custom_override = False
+    if has_structured_meta and non_hashtag_lines:
+        # Auto-prefilled template contains the 📖 book line or directly mirrors the quote/title
+        has_template_marker = any("📖" in ln for ln in non_hashtag_lines)
+        mirrors_quote_only = (
+            len(non_hashtag_lines) == 1
+            and clean_quote
+            and _strip_wrapping_quotes(non_hashtag_lines[0]) == clean_quote
+        )
+        if not has_template_marker and not mirrors_quote_only:
+            is_custom_override = True
+
+    if has_structured_meta and not is_custom_override:
+        hashtags_str = " ".join(hashtag_lines) if hashtag_lines else (
+            _DEFAULT_HASHTAGS if not raw_caption else ""
+        )
+
+        # Build static non-quote sections first so we can safely budget quote length <= 1024
+        book_block = ""
+        if clean_title and clean_author:
+            book_block = (
+                f"📖 <b>«{html.escape(clean_title, quote=False)}»</b>"
+                f" — <i>{html.escape(clean_author, quote=False)}</i>"
+            )
+        elif clean_title:
+            book_block = f"📖 <b>«{html.escape(clean_title, quote=False)}»</b>"
+        elif clean_author:
+            book_block = f"— <i>{html.escape(clean_author, quote=False)}</i>"
+
+        hashtags_block = html.escape(hashtags_str, quote=False) if hashtags_str else ""
+
+        def _assemble(quote_text: str) -> str:
+            parts: list[str] = []
+            if quote_text:
+                parts.append(f"<blockquote>«{html.escape(quote_text, quote=False)}»</blockquote>")
+            if book_block:
+                parts.append(book_block)
+            if hashtags_block:
+                parts.append(hashtags_block)
+            return "\n\n".join(parts)
+
+        assembled = _assemble(clean_quote)
+        if len(assembled) <= _TELEGRAM_CAPTION_LIMIT:
+            return assembled
+
+        if clean_quote:
+            # Binary-search max quote prefix that keeps assembled HTML <= 1024 without splitting tags/entities
+            lo, hi = 0, len(clean_quote)
+            best = _assemble("")
+            while lo <= hi:
+                mid = (lo + hi) // 2
+                candidate = clean_quote[:mid].rstrip() + ("…" if mid < len(clean_quote) else "")
+                rendered = _assemble(candidate)
+                if len(rendered) <= _TELEGRAM_CAPTION_LIMIT:
+                    best = rendered
+                    lo = mid + 1
+                else:
+                    hi = mid - 1
+            return best
+
+        return assembled[:_TELEGRAM_CAPTION_LIMIT]
+
+    # Custom caption mode: preserve text (escaped) & wrap first non-hashtag lead line in <blockquote>
+    if not raw_caption:
+        return ""
+
+    def _render_custom(source_text: str) -> str:
+        lines = source_text.split("\n")
+        wrapped_first = False
+        rendered_lines: list[str] = []
+        for ln in lines:
+            stripped = ln.strip()
+            if (
+                not wrapped_first
+                and stripped
+                and not _is_hashtag_line(stripped)
+                and not stripped.startswith("📖")
+            ):
+                rendered_lines.append(f"<blockquote>{html.escape(stripped, quote=False)}</blockquote>")
+                wrapped_first = True
+            else:
+                rendered_lines.append(html.escape(ln, quote=False))
+        return "\n".join(rendered_lines)
+
+    rendered_custom = _render_custom(raw_caption)
+    if len(rendered_custom) <= _TELEGRAM_CAPTION_LIMIT:
+        return rendered_custom
+
+    lo, hi = 0, len(raw_caption)
+    best_custom = ""
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        candidate = raw_caption[:mid].rstrip() + ("…" if mid < len(raw_caption) else "")
+        rendered = _render_custom(candidate)
+        if len(rendered) <= _TELEGRAM_CAPTION_LIMIT:
+            best_custom = rendered
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return best_custom
 
 
 def _scrub_secret(text: str, secret: str | None) -> str:
@@ -699,10 +847,14 @@ async def publish_telegram_video(
     chat_id: str | None,
     video_url: str,
     caption: str = "",
+    *,
+    parse_mode: str | None = "HTML",
+    plain_caption: str | None = None,
 ) -> str:
     """
     Publish a ready MP4 Reel to a Telegram channel via Bot API sendVideo.
-    Returns result.message_id as a string; raises RuntimeError with scrubbed token on error.
+    Uses parse_mode="HTML" by default and falls back cleanly to plain text if Telegram
+    reports an HTML entity parse error. Returns result.message_id as a string.
     """
     settings = get_settings()
     resolved_token = (bot_token or settings.telegram_bot_token).strip()
@@ -720,19 +872,20 @@ async def publish_telegram_video(
     if not resolved_video_url:
         raise RuntimeError("Video havolasi (video_url) topilmadi.")
 
-    payload = {
+    payload: dict[str, Any] = {
         "chat_id": resolved_chat_id,
         "video": resolved_video_url,
-        "caption": (caption or "")[:1024],
+        "caption": (caption or "")[:_TELEGRAM_CAPTION_LIMIT],
         "supports_streaming": True,
     }
+    if parse_mode:
+        payload["parse_mode"] = parse_mode
+
+    endpoint = f"https://api.telegram.org/bot{resolved_token}/sendVideo"
 
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(60.0)) as client:
-            resp = await client.post(
-                f"https://api.telegram.org/bot{resolved_token}/sendVideo",
-                json=payload,
-            )
+            resp = await client.post(endpoint, json=payload)
             try:
                 data = resp.json()
             except Exception:
@@ -745,7 +898,33 @@ async def publish_telegram_video(
 
             if not data.get("ok"):
                 desc = str(data.get("description") or f"HTTP {resp.status_code}")
-                raise RuntimeError(f"Telegram kanalga yuborishda xatolik: {desc}")
+                if parse_mode and ("parse" in desc.lower() or "entities" in desc.lower()):
+                    fallback_text = (
+                        plain_caption
+                        if plain_caption is not None
+                        else _strip_telegram_html(caption or "")
+                    )[:_TELEGRAM_CAPTION_LIMIT]
+                    fallback_payload = {
+                        "chat_id": resolved_chat_id,
+                        "video": resolved_video_url,
+                        "caption": fallback_text,
+                        "supports_streaming": True,
+                    }
+                    fb_resp = await client.post(endpoint, json=fallback_payload)
+                    try:
+                        fb_data = fb_resp.json()
+                    except Exception:
+                        fb_data = None
+                    if not isinstance(fb_data, dict):
+                        raise RuntimeError(
+                            f"Telegram API kutilmagan javob qaytardi ({fb_resp.status_code}): {fb_resp.text[:300]}"
+                        )
+                    if not fb_data.get("ok"):
+                        fb_desc = str(fb_data.get("description") or f"HTTP {fb_resp.status_code}")
+                        raise RuntimeError(f"Telegram kanalga yuborishda xatolik: {fb_desc}")
+                    data = fb_data
+                else:
+                    raise RuntimeError(f"Telegram kanalga yuborishda xatolik: {desc}")
 
             result = data.get("result") or {}
             message_id = result.get("message_id")

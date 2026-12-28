@@ -37,6 +37,7 @@ from app.schemas.reels import (
 from app.services.reels_service import (
     MAX_REEL_UPLOAD_BYTES,
     build_default_caption,
+    format_telegram_html_caption,
     publish_instagram_reel,
     publish_telegram_video,
     render_book_reel,
@@ -199,6 +200,7 @@ async def process_reel_generation_job(
 async def upload_ready_reel(
     video: UploadFile = File(...),
     caption: str = Form(default="", max_length=2200),
+    quote: str | None = Form(default=None, max_length=1500),
     book_title: str | None = Form(default=None, max_length=255),
     author: str | None = Form(default=None, max_length=255),
     current_user: User = Depends(require_super_admin),
@@ -268,9 +270,9 @@ async def upload_ready_reel(
 
     fallback_stem = Path(video.filename or "").stem.strip()[:255]
     resolved_title = (book_title or "").strip() or fallback_stem or "Tayyor Reel"
-    resolved_author = (author or "").strip() or "Shaxsiy Kutubxona"
+    resolved_author = (author or "").strip()
     resolved_caption = (caption or "").strip()
-    resolved_quote = resolved_caption[:300] if resolved_caption else resolved_title
+    resolved_quote = (quote or "").strip()
 
     job = ReelJob(
         id=job_id,
@@ -493,8 +495,34 @@ async def publish_reel_job_telegram(
             detail="Faqat tayyor (ready) holatidagi va video havolasi mavjud Reel ni Telegram'ga joylash mumkin.",
         )
 
-    if payload is not None and payload.caption is not None:
-        job.caption = payload.caption.strip()
+    if payload is not None:
+        if payload.caption is not None:
+            job.caption = payload.caption.strip()
+        if payload.quote is not None:
+            job.quote = payload.quote.strip()
+        if payload.book_title is not None and payload.book_title.strip():
+            job.book_title = payload.book_title.strip()
+        if payload.author is not None:
+            job.author = payload.author.strip()
+
+    effective_quote = (job.quote or "").strip()
+    effective_title = (job.book_title or "").strip()
+    effective_author = (job.author or "").strip()
+    if (
+        effective_title == "Tayyor Reel"
+        and not (payload and payload.book_title)
+        and not effective_quote
+        and not effective_author
+    ):
+        effective_title = ""
+
+    effective_caption = (job.caption or "").strip()
+    html_caption = format_telegram_html_caption(
+        quote=effective_quote,
+        book_title=effective_title,
+        author=effective_author,
+        caption=effective_caption,
+    )
 
     settings = get_settings()
     try:
@@ -502,7 +530,9 @@ async def publish_reel_job_telegram(
             settings.telegram_bot_token,
             settings.telegram_channel_id,
             job.video_url,
-            job.caption or "",
+            html_caption,
+            parse_mode="HTML",
+            plain_caption=effective_caption,
         )
     except Exception as exc:
         err_msg = str(exc) or "Telegram kanalga yuborishda xatolik yuz berdi."

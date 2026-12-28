@@ -1143,6 +1143,10 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
       expect(uploadTab).toHaveAttribute('aria-selected', 'true');
       expect(generateTab).toHaveAttribute('aria-selected', 'false');
 
+      // Optional Quote, Book Title, and Author fields exist in Upload Ready Video tab
+      const uploadQuoteInput = screen.getByLabelText(/Iqtibos matni/i);
+      await user.type(uploadQuoteInput, 'Ilm eng oliy boylik.');
+
       // Select an .mp4 file and upload via POST /api/reels/upload
       const videoInput = screen.getByLabelText(/Tayyor Reel videosi/i);
       const mp4File = new File(['\x00\x00\x00\x18ftypmp42'], 'ready-reel.mp4', {
@@ -1158,8 +1162,9 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
       expect(screen.getByRole('button', { name: /Telegram'ga joylash/i })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Ikkalasiga ham joylash/i })).toBeInTheDocument();
 
-      // Publish to Telegram first, then Instagram
+      // Publish to Telegram first: verify compact Telegram HTML preview appears before confirming
       await user.click(screen.getByRole('button', { name: /Telegram'ga joylash/i }));
+      expect(await screen.findByText(/Telegram ko'rinishi \(HTML format\)/i)).toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: /Ha, joylash/i }));
       expect((await screen.findAllByText(/554433/)).length).toBeGreaterThanOrEqual(1);
 
