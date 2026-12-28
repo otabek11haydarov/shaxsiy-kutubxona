@@ -5,7 +5,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://shaxsiy-kutubxona-api.onrender.com/api/:path*"
+      "destination": "https://shaxsiy-kutubxona-api-docker.onrender.com/api/:path*"
     },
     {
       "source": "/((?!api/).*)",

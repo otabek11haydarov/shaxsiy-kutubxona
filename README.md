@@ -6,7 +6,7 @@ O'zbek tilidagi shaxsiy mutolaa kundaligi, yillik choraklik reja (Q1–Q4), glob
 - **Frontend:** React 18, TypeScript, Vite, Tailwind CSS, Recharts, `@react-oauth/google`
 - **Backend:** FastAPI, SQLAlchemy 2.0 (async + `asyncpg`), Alembic, `google-auth`, `PyJWT` (`HttpOnly` cookie)
 - **Ma'lumotlar bazasi & Storage:** Supabase PostgreSQL 17 (`pg_trgm`) + Supabase Storage (`book-covers`)
-- **Deploy:** Frontend — Vercel (`vercel.json` orqali `/api/:path*` proxy), Backend — Render (`https://shaxsiy-kutubxona-api.onrender.com`)
+- **Deploy:** Frontend — Vercel (`vercel.json` orqali `/api/:path*` proxy), Backend — Render (`https://shaxsiy-kutubxona-api-docker.onrender.com`)
 
 ## Mahalliy ishga tushirish (Local Dev)
 
@@ -31,7 +31,7 @@ npm run dev
 
 ## Vercel ga `main` branchdan yuklash (Deploy)
 
-Backend Render da (`https://shaxsiy-kutubxona-api.onrender.com`) ishlaydi, [vercel.json](./vercel.json) esa barcha `/api/:path*` so'rovlarini birinchi tomon (same-origin) proxy sifatida Render ga yo'naltiradi — shu sabab `HttpOnly; Secure; SameSite=Lax` cookie sessiyasi barcha brauzerlarda (shu jumladan Safari/iOS) muammosiz ishlaydi.
+Backend Render da (`https://shaxsiy-kutubxona-api-docker.onrender.com`) ishlaydi, [vercel.json](./vercel.json) esa barcha `/api/:path*` so'rovlarini birinchi tomon (same-origin) proxy sifatida Render ga yo'naltiradi — shu sabab `HttpOnly; Secure; SameSite=Lax` cookie sessiyasi barcha brauzerlarda (shu jumladan Safari/iOS) muammosiz ishlaydi.
 
 1. [vercel.com](https://vercel.com) → **Add New Project** → **`shaxsiy-kutubxona`** repozitoriyasini tanlang (`main` branch).
 2. Vercel **Environment Variables** bo'limiga faqat quyidagini qo'shing:
