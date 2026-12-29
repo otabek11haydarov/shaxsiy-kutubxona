@@ -44,7 +44,7 @@ from app.services.storage import (
     upload_cover_bytes,
 )
 from app.models.observability import AdminAuditLog, ErrorLog, RequestLog, UserSession
-from app.models.user_shelf import User, UserBook, UserRole
+from app.models.user_shelf import ShelfStatus, User, UserBook, UserRole
 from app.schemas.admin import (
     AdminAuditLogRead,
     AdminBooksByStatus,
@@ -256,8 +256,28 @@ async def admin_update_book(
         changes["difficulty"] = {"from": book.difficulty.value, "to": payload.difficulty.value}
         book.difficulty = payload.difficulty
     if "default_pages" in fields_set:
-        changes["default_pages"] = {"from": book.default_pages, "to": payload.default_pages}
+        old_pages = book.default_pages
         book.default_pages = payload.default_pages
+        synced_user_books = 0
+        if payload.default_pages is not None and payload.default_pages > 0:
+            sync_res = await db.execute(
+                update(UserBook)
+                .where(UserBook.book_id == book.id)
+                .values(
+                    total_pages=payload.default_pages,
+                    current_page=case(
+                        (UserBook.status == ShelfStatus.completed, payload.default_pages),
+                        else_=func.least(UserBook.current_page, payload.default_pages),
+                    ),
+                    updated_at=datetime.now(timezone.utc),
+                )
+            )
+            synced_user_books = int(sync_res.rowcount or 0)
+        changes["default_pages"] = {
+            "from": old_pages,
+            "to": payload.default_pages,
+            "synced_user_books": synced_user_books,
+        }
     if "published_year" in fields_set:
         changes["published_year"] = {"from": book.published_year, "to": payload.published_year}
         book.published_year = payload.published_year

@@ -449,7 +449,7 @@ export const AdminPage: React.FC = () => {
       setEditCoverFile(null);
       setEditCoverPreview(null);
       void loadOverview();
-      void refreshLibrary();
+      await refreshLibrary();
       pushToast(t('admin.toastBookSaved', { title: updated.title }), 'success');
     } catch (err) {
       pushToast(err instanceof ApiError ? err.detail : t('admin.errGeneric'), 'error');
@@ -466,6 +466,7 @@ export const AdminPage: React.FC = () => {
         total: Math.max(0, prev.total - 1),
       }));
       void loadOverview();
+      void refreshLibrary();
       pushToast(t('admin.toastBookDeleted', { title: book.title }), 'info');
     } catch (err) {
       pushToast(err instanceof ApiError ? err.detail : t('admin.errGeneric'), 'error');

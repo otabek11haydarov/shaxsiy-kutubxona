@@ -202,8 +202,28 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
     });
   }, [analyticsSummary, readingLogs, todayStr, dailyGoal, lang]);
 
-  // Chart (b): Genre distribution donut
+  // Chart (b): Genre distribution donut (synced with backend analyticsSummary for 'all' scope)
   const genreData = useMemo(() => {
+    const genreEnLookup = new Map<string, string>();
+    for (const book of books) {
+      if (book.genre && book.genreEn && !genreEnLookup.has(book.genre)) {
+        genreEnLookup.set(book.genre, book.genreEn);
+      }
+    }
+
+    if (
+      genreScope === 'all' &&
+      analyticsSummary &&
+      analyticsSummary.genre_breakdown.length > 0
+    ) {
+      return analyticsSummary.genre_breakdown.map((item) => ({
+        name: translateGenre(item.genre, lang, genreEnLookup.get(item.genre) ?? null),
+        value: item.book_count,
+        pages: item.total_pages,
+        share: item.share_percent,
+      }));
+    }
+
     const source = genreScope === 'completed' ? completedBooks : books;
     const map = new Map<string, { count: number; pages: number; genreEn?: string | null }>();
     for (const book of source) {
@@ -223,10 +243,31 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
         share: Math.round((info.count / totalCount) * 100),
       }))
       .sort((a, b) => b.value - a.value);
-  }, [books, completedBooks, genreScope, lang]);
+  }, [analyticsSummary, books, completedBooks, genreScope, lang]);
 
-  // Chart (c): Q1-Q4 progress horizontal bars
+  // Chart (c): Q1-Q4 progress horizontal bars (synced with backend analyticsSummary)
   const quarterData = useMemo(() => {
+    if (analyticsSummary && analyticsSummary.quarterly_progress.length > 0) {
+      const byQuarter = new Map(
+        analyticsSummary.quarterly_progress.map((item) => [item.quarter, item])
+      );
+      return QUARTER_ORDER.map((q) => {
+        const item = byQuarter.get(q);
+        const totalPages = item?.total_pages ?? 0;
+        const readPages = item?.read_pages ?? 0;
+        return {
+          quarter: q,
+          label: t(`quarter.${q}`),
+          percent: item?.percent ?? 0,
+          readPages,
+          totalPages,
+          remainingPages: Math.max(0, totalPages - readPages),
+          bookCount: item?.book_count ?? 0,
+          doneBooks: item?.completed_books ?? 0,
+        };
+      });
+    }
+
     return QUARTER_ORDER.map((q) => {
       const qBooks = books.filter((b) => b.quarter === q);
       const totalPages = qBooks.reduce((sum, b) => sum + b.totalPages, 0);
@@ -247,14 +288,14 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
         doneBooks,
       };
     });
-  }, [books, t]);
+  }, [analyticsSummary, books, t]);
 
-  // Format distribution summary across entire library
+  // Format distribution summary for completed books (matches KPI 1 & backend completed_by_format)
   const formatSummary = useMemo(() => {
-    const total = Math.max(1, books.length);
-    const paper = books.filter((b) => b.format === 'paper').length;
-    const audio = books.filter((b) => b.format === 'audio').length;
-    const ebook = books.filter((b) => b.format === 'ebook').length;
+    const total = Math.max(1, kpis.completedCount);
+    const paper = kpis.completedPaper;
+    const audio = kpis.completedAudio;
+    const ebook = kpis.completedEbook;
     return [
       {
         key: 'paper',
@@ -281,7 +322,7 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
         barClass: 'bg-violet-500',
       },
     ];
-  }, [books, t]);
+  }, [kpis.completedCount, kpis.completedPaper, kpis.completedAudio, kpis.completedEbook, t]);
 
   return (
     <div className="space-y-8">
