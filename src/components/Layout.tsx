@@ -8,7 +8,6 @@ import {
   CheckCircle2,
   Clapperboard,
   Download,
-  RotateCcw,
   Shield,
   Sparkles,
   Upload,
@@ -47,7 +46,6 @@ export const Layout: React.FC<LayoutProps> = ({
     dismissToast,
     exportBackupJson,
     importBackupJson,
-    resetToSeedData,
   } = useLibraryStore();
   const { t } = useI18n();
 
@@ -58,7 +56,6 @@ export const Layout: React.FC<LayoutProps> = ({
     bookCount: number;
     logCount: number;
   } | null>(null);
-  const [resetModalOpen, setResetModalOpen] = useState(false);
 
   const counts = useMemo(() => {
     return {
@@ -264,15 +261,6 @@ export const Layout: React.FC<LayoutProps> = ({
               </button>
             </div>
           </div>
-
-          <button
-            type="button"
-            onClick={() => setResetModalOpen(true)}
-            className="flex w-full items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium text-muted transition hover:bg-elevated hover:text-primary"
-          >
-            <RotateCcw className="h-3 w-3" />
-            {t('backup.resetSeed')}
-          </button>
         </div>
       </aside>
 
@@ -414,48 +402,6 @@ export const Layout: React.FC<LayoutProps> = ({
                 onClick={() => {
                   void importBackupJson(pendingImport.rawJson);
                   setPendingImport(null);
-                }}
-                className="rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-stone-950 hover:bg-accentHover"
-              >
-                {t('backup.confirmAccept')}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Custom Reset Seed Data Confirmation Modal */}
-      {resetModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="reset-modal-title"
-          onClick={() => setResetModalOpen(false)}
-        >
-          <div
-            className="w-full max-w-md rounded-2xl border border-line bg-surface p-6 shadow-2xl space-y-4"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 id="reset-modal-title" className="font-serif text-xl font-bold text-primary">
-              {t('onboarding.import81Title')}
-            </h3>
-            <p className="text-sm text-muted leading-relaxed">
-              {t('onboarding.import81Desc')}
-            </p>
-            <div className="flex justify-end gap-2.5 pt-2">
-              <button
-                type="button"
-                onClick={() => setResetModalOpen(false)}
-                className="rounded-xl border border-line bg-elevated px-4 py-2 text-sm font-medium text-primary"
-              >
-                {t('common.cancel')}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  void resetToSeedData();
-                  setResetModalOpen(false);
                 }}
                 className="rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-stone-950 hover:bg-accentHover"
               >

@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useMemo, useState } from 'react';
-import { BookOpen, Library, Loader2, Sparkles } from 'lucide-react';
+import { BookOpen, Loader2, Sparkles } from 'lucide-react';
 import {
   ActiveView,
   Book,
@@ -30,8 +30,7 @@ const AppShell: React.FC = () => {
     authLoading,
     shelfLoading,
     showOnboarding,
-    importingStarter,
-    importStarterPlan,
+    dismissOnboarding,
     startEmptyShelf,
     books,
     readingLogs,
@@ -181,7 +180,10 @@ const AppShell: React.FC = () => {
           <Loader2 className="h-6 w-6 animate-spin text-accent" />
           <p className="text-sm">{t('app.loadingHint')}</p>
         </div>
-      ) : showOnboarding ? (
+      ) : showOnboarding &&
+        activeView !== 'ai_planner' &&
+        activeView !== 'admin' &&
+        activeView !== 'reels' ? (
         <section
           aria-label={t('onboarding.kicker')}
           className="mx-auto my-8 max-w-2xl rounded-3xl border border-line bg-surface p-7 sm:p-10 shadow-xl"
@@ -202,9 +204,8 @@ const AppShell: React.FC = () => {
           <div className="mt-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
             <button
               type="button"
-              disabled={importingStarter}
               onClick={startEmptyShelf}
-              className="flex flex-col items-start rounded-2xl border border-line bg-elevated/70 p-5 text-left transition hover:border-accent/60 hover:bg-elevated disabled:opacity-50"
+              className="flex flex-col items-start rounded-2xl border border-line bg-elevated/70 p-5 text-left transition hover:border-accent/60 hover:bg-elevated"
             >
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-surface border border-line text-primary mb-3">
                 <BookOpen className="h-5 w-5" />
@@ -219,22 +220,20 @@ const AppShell: React.FC = () => {
 
             <button
               type="button"
-              disabled={importingStarter}
-              onClick={() => void importStarterPlan()}
-              className="flex flex-col items-start rounded-2xl border border-accent/40 bg-accent/10 p-5 text-left transition hover:border-accent hover:bg-accent/15 disabled:opacity-60"
+              onClick={() => {
+                dismissOnboarding();
+                setActiveView('ai_planner');
+              }}
+              className="flex flex-col items-start rounded-2xl border border-accent/40 bg-accent/10 p-5 text-left transition hover:border-accent hover:bg-accent/15"
             >
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-stone-950 mb-3">
-                {importingStarter ? (
-                  <Loader2 className="h-5 w-5 animate-spin" />
-                ) : (
-                  <Library className="h-5 w-5" />
-                )}
+                <Sparkles className="h-5 w-5" />
               </div>
               <span className="font-serif text-base font-bold text-primary">
-                {importingStarter ? t('onboarding.importing') : t('onboarding.import81Title')}
+                {t('onboarding.aiPlanTitle')}
               </span>
               <span className="mt-1 text-xs text-muted leading-relaxed">
-                {t('onboarding.import81Desc')}
+                {t('onboarding.aiPlanDesc')}
               </span>
             </button>
           </div>

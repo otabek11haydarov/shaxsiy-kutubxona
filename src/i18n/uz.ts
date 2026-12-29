@@ -105,11 +105,11 @@ export const uz = {
   // Onboarding
   'onboarding.kicker': 'Yangi shaxsiy kutubxona',
   'onboarding.welcome': 'Xush kelibsiz, {name}!',
-  'onboarding.description': "Javoningiz hozircha bo'sh. Mutolaani noldan boshlashingiz yoki 81 ta saralangan kitobdan iborat yillik o'qish rejasini bir tugma bilan hisobingizga yuklashingiz mumkin.",
+  'onboarding.description': "Javoningiz hozircha bo'sh. Mutolaani noldan boshlashingiz yoki AI yordamida sohangiz va qiziqishlaringizga mos shaxsiy 1 yillik o'qish rejasini tuzishingiz mumkin.",
   'onboarding.startFreshTitle': "O'z javonimni noldan boshlash",
   'onboarding.startFreshDesc': "Bo'sh kutubxona bilan boshlab, o'zingiz xohlagan kitoblarni katalogdan qidirib qo'shing.",
-  'onboarding.import81Title': "81 ta boshlang'ich reja kitoblarini yuklash",
-  'onboarding.import81Desc': "O'qilgan arxiv, 1 yillik choraklik reja va zaxira javonini bir zumda hisobingizga biriktiring.",
+  'onboarding.aiPlanTitle': 'AI yordamida shaxsiy reja tuzish',
+  'onboarding.aiPlanDesc': "Sohangiz, qiziqishlaringiz va kunlik sur'atingizga mos 1 yillik choraklik (Q1–Q4) va zaxira rejasini yarating.",
   'onboarding.importing': 'Yuklanmoqda...',
 
   // Layout & Navigation
@@ -128,7 +128,6 @@ export const uz = {
   'backup.booksShort': '{count} kitob',
   'backup.export': 'Eksport',
   'backup.import': 'Import',
-  'backup.resetSeed': "Boshlang'ich to'plamni tiklash",
   'backup.invalidFile': "Noto'g'ri JSON fayl. Iltimos, Shaxsiy Kutubxona eksport faylini tanlang.",
   'backup.confirmTitle': 'JSON fayldan javonga yuklash',
   'backup.confirmBody': "Fayldan {count} ta kitob topildi. Mavjud bo'lmagan kitoblar shaxsiy javoningizga qo'shiladi.",
@@ -172,9 +171,7 @@ export const uz = {
   'toast.quoteAddError': "Iqtibosni saqlab bo'lmadi.",
   'toast.quoteDeleted': "Iqtibos o'chirildi.",
   'toast.quoteDeleteError': "Iqtibosni o'chirib bo'lmadi.",
-  'toast.starterImported': "{count} ta boshlang'ich reja kitobi javoningizga yuklandi!",
   'toast.starterAllExist': 'Barcha kitoblar javoningizda allaqachon mavjud.',
-  'toast.starterImportError': "Boshlang'ich kitoblarni yuklashda xatolik yuz berdi.",
   'toast.jsonImported': 'JSON fayldan {count} ta kitob javonga yuklandi.',
   'toast.jsonExported': 'Zaxira nusxa JSON fayl sifatida yuklab olindi.',
 

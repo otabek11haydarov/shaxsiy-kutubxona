@@ -131,12 +131,12 @@ export const en: Record<TranslationKey, string> = {
   // Onboarding
   'onboarding.kicker': 'New personal library',
   'onboarding.welcome': 'Welcome, {name}!',
-  'onboarding.description': 'Your shelf is currently empty. You can start fresh or import the curated 81-book annual reading plan into your account in one click.',
+  'onboarding.description': 'Your shelf is currently empty. Start fresh on your own or let AI craft a personalized 1-year reading plan tailored to your field and interests.',
   'onboarding.startFreshTitle': 'Start My Shelf from Scratch',
   'onboarding.startFreshDesc': 'Begin with a clean library and search the catalog to add the books you want.',
-  'onboarding.import81Title': 'Import 81-Book Starter Reading Plan',
-  'onboarding.import81Desc': 'Load the completed archive, 1-year quarterly plan, and reserve shelf into your account instantly.',
-  'onboarding.importing': 'Importing...',
+  'onboarding.aiPlanTitle': 'Create Personal Plan with AI',
+  'onboarding.aiPlanDesc': 'Generate a 1-year quarterly (Q1–Q4) and reserve reading plan tailored to your profession, interests, and daily pace.',
+  'onboarding.importing': 'Loading...',
 
   // Layout & Navigation
   'nav.dashboard': 'Dashboard & Analytics',
@@ -154,7 +154,6 @@ export const en: Record<TranslationKey, string> = {
   'backup.booksShort': '{count} books',
   'backup.export': 'Export',
   'backup.import': 'Import',
-  'backup.resetSeed': 'Restore starter plan',
   'backup.invalidFile': 'Invalid JSON file. Please select a Personal Library export file.',
   'backup.confirmTitle': 'Import from JSON to shelf',
   'backup.confirmBody': 'Found {count} books in the file. Any books not already on your shelf will be added.',
@@ -198,9 +197,7 @@ export const en: Record<TranslationKey, string> = {
   'toast.quoteAddError': 'Could not save quote.',
   'toast.quoteDeleted': 'Quote deleted.',
   'toast.quoteDeleteError': 'Could not delete quote.',
-  'toast.starterImported': 'Imported {count} starter plan books to your shelf!',
-  'toast.starterAllExist': 'All starter books are already on your shelf.',
-  'toast.starterImportError': 'Failed to import starter books.',
+  'toast.starterAllExist': 'All books are already on your shelf.',
   'toast.jsonImported': 'Imported {count} books from JSON file.',
   'toast.jsonExported': 'Backup downloaded as a JSON file.',
 

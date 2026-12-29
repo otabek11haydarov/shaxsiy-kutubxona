@@ -7,7 +7,6 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { SEED_BOOKS } from '../data/seedBooks';
 import {
   AUTH_UNAUTHORIZED_EVENT,
   AnalyticsSummary,
@@ -66,7 +65,6 @@ interface LibraryContextValue {
   authLoading: boolean;
   authError: string | null;
   shelfLoading: boolean;
-  importingStarter: boolean;
   showOnboarding: boolean;
   books: Book[];
   readingLogs: ReadingLog[];
@@ -81,8 +79,8 @@ interface LibraryContextValue {
   clearAuthError: () => void;
   loginWithGoogleCredential: (credential: string) => Promise<void>;
   logout: () => Promise<void>;
+  dismissOnboarding: () => void;
   startEmptyShelf: () => void;
-  importStarterPlan: () => Promise<void>;
   setDailyGoal: (goal: number) => Promise<void>;
   addBook: (input: NewBookInput) => Promise<Book | null>;
   updateBook: (bookId: string, updates: Partial<Book>) => Promise<void>;
@@ -102,7 +100,6 @@ interface LibraryContextValue {
   toggleRereadOnPaper: (bookId: string) => Promise<void>;
   exportBackupJson: () => void;
   importBackupJson: (rawJson: string) => Promise<ImportResult>;
-  resetToSeedData: () => Promise<void>;
   refreshLibrary: () => Promise<void>;
   pushToast: (message: string, type?: ToastItem['type']) => void;
   dismissToast: (id: string) => void;
@@ -300,7 +297,6 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const [shelfLoading, setShelfLoading] = useState<boolean>(false);
-  const [importingStarter, setImportingStarter] = useState<boolean>(false);
   const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(false);
 
   const [books, setBooks] = useState<Book[]>([]);
@@ -538,37 +534,14 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     pushToast(t('toast.signedOut'), 'info');
   }, [pushToast, t]);
 
+  const dismissOnboarding = useCallback(() => {
+    setOnboardingDismissed(true);
+  }, []);
+
   const startEmptyShelf = useCallback(() => {
     setOnboardingDismissed(true);
     pushToast(t('onboarding.startFreshDesc'), 'info');
   }, [pushToast, t]);
-
-  const importStarterPlan = useCallback(async () => {
-    setImportingStarter(true);
-    try {
-      const payloadItems = SEED_BOOKS.map((book, idx) => mapBookToBulkImportItem(book, idx));
-      const result = await bulkImportShelves(payloadItems, { preferCatalogPages: true });
-      const existingIds = new Set(result.books.map((b) => b.id));
-      const merged = [...result.books, ...books.filter((b) => !existingIds.has(b.id))];
-      setBooks(merged);
-      setAnalyticsSummary((prev) => applyBooksMetricsToSummary(prev, merged));
-      setOnboardingDismissed(true);
-      broadcastChange();
-      void silentSync(true);
-      pushToast(
-        result.importedCount > 0
-          ? t('toast.starterImported', { count: result.importedCount })
-          : t('toast.starterAllExist'),
-        'success'
-      );
-    } catch (err) {
-      const msg =
-        err instanceof ApiError ? err.detail : t('toast.starterImportError');
-      pushToast(msg, 'error');
-    } finally {
-      setImportingStarter(false);
-    }
-  }, [books, broadcastChange, silentSync, pushToast, t]);
 
   const todayPages = useMemo(() => {
     if (analyticsSummary) {
@@ -1393,10 +1366,6 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     [books, broadcastChange, silentSync, pushToast, t]
   );
 
-  const resetToSeedData = useCallback(async () => {
-    await importStarterPlan();
-  }, [importStarterPlan]);
-
   const refreshLibrary = useCallback(async () => {
     await silentSync(true);
     broadcastChange();
@@ -1409,7 +1378,6 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     authLoading,
     authError,
     shelfLoading,
-    importingStarter,
     showOnboarding,
     books,
     readingLogs,
@@ -1424,8 +1392,8 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     clearAuthError,
     loginWithGoogleCredential,
     logout,
+    dismissOnboarding,
     startEmptyShelf,
-    importStarterPlan,
     setDailyGoal,
     addBook,
     updateBook,
@@ -1441,7 +1409,6 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     toggleRereadOnPaper,
     exportBackupJson,
     importBackupJson,
-    resetToSeedData,
     refreshLibrary,
     pushToast,
     dismissToast,

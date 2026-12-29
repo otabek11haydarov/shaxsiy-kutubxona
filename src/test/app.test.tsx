@@ -131,29 +131,30 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
     expect(sessionStorage.length).toBe(0);
   });
 
-  it('2. 0 ta kitobli yangi foydalanuvchiga onboarding tanlovlarini ko‘rsatadi va 81 ta kitobni bulk-import qiladi', async () => {
+  it('2. 0 ta kitobli yangi foydalanuvchiga onboarding tanlovlarini ko‘rsatadi va AI Mutolaa Rejasiga o‘tkazadi', async () => {
     const user = userEvent.setup({ delay: null });
-    let shelfItems: unknown[] = [];
 
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
-      const method = (init?.method || 'GET').toUpperCase();
 
       if (url.includes('/bootstrap')) {
         return jsonResponse({
           user: MOCK_USER,
-          shelves: shelfItems,
+          shelves: [],
           logs: [],
           summary: makeAnalyticsSummary({ today_pages: 0, current_streak: 0 }),
         });
       }
-      if (url.endsWith('/auth/me')) return jsonResponse(MOCK_USER);
-      if (url.endsWith('/shelves') && method === 'GET') return jsonResponse(shelfItems);
-      if (url.endsWith('/shelves/logs')) return jsonResponse([]);
-      if (url.includes('/analytics/summary')) return jsonResponse(makeAnalyticsSummary({ today_pages: 0, current_streak: 0 }));
-      if (url.endsWith('/shelves/bulk-import') && method === 'POST') {
-        shelfItems = [makeApiUserBook()];
-        return jsonResponse({ imported_count: 80, skipped_count: 1, items: shelfItems }, 201);
+      if (url.includes('/ai/reading-plan/quota')) {
+        return jsonResponse({
+          daily_limit: 3,
+          used_today: 0,
+          remaining_today: 3,
+          is_unlimited: false,
+        });
+      }
+      if (url.includes('/ai/reading-plan/history')) {
+        return jsonResponse([]);
       }
       return jsonResponse({}, 404);
     });
@@ -163,24 +164,18 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
     expect(
       await screen.findByRole('button', { name: /O'z javonimni noldan boshlash/i })
     ).toBeInTheDocument();
-    const importBtn = screen.getByRole('button', {
-      name: /81 ta boshlang'ich reja kitoblarini yuklash/i,
+    expect(
+      screen.queryByRole('button', { name: /81 ta boshlang'ich reja/i })
+    ).not.toBeInTheDocument();
+
+    const aiPlanBtn = screen.getByRole('button', {
+      name: /AI yordamida shaxsiy reja tuzish/i,
     });
-    expect(importBtn).toBeInTheDocument();
+    expect(aiPlanBtn).toBeInTheDocument();
 
-    await user.click(importBtn);
+    await user.click(aiPlanBtn);
 
-    await waitFor(() => {
-      expect(
-        fetchSpy.mock.calls.some(
-          ([u, opts]) =>
-            String(u).endsWith('/shelves/bulk-import') &&
-            (opts?.method || 'GET').toUpperCase() === 'POST'
-        )
-      ).toBe(true);
-    });
-
-    expect(await screen.findByText(/Bosh sahifa va mutolaa statistikasi/i)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /AI Mutolaa Rejasi/i })).toBeInTheDocument();
   });
 
   it('3. Autentifikatsiya qilingan foydalanuvchi profili, +20 bet yozish, kunlik maqsad va Chiqish ishlaydi', async () => {
