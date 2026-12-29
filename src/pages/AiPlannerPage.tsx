@@ -12,6 +12,8 @@ import {
   History,
   Layers,
   Loader2,
+  Plus,
+  Search,
   Sparkles,
   Wand2,
 } from 'lucide-react';
@@ -24,10 +26,12 @@ import {
   AiPlanQuota,
   AiPlannedBook,
   ApiError,
+  CatalogBookMatch,
   applyAiReadingPlan,
   fetchAiPlanHistory,
   fetchAiPlanQuota,
   generateAiReadingPlan,
+  searchCatalogBooks,
 } from '../services/api';
 import { ActiveView, QUARTER_ORDER, Quarter, isAdminRole } from '../types/book';
 
@@ -107,6 +111,9 @@ export const AiPlannerPage: React.FC<AiPlannerPageProps> = ({ onNavigate }) => {
   const [extraCompletedText, setExtraCompletedText] = useState('');
   const [wishlistText, setWishlistText] = useState('');
   const [allowAiAdditions, setAllowAiAdditions] = useState(true);
+  const [catalogSearchQuery, setCatalogSearchQuery] = useState('');
+  const [catalogSuggestions, setCatalogSuggestions] = useState<CatalogBookMatch[]>([]);
+  const [catalogSearching, setCatalogSearching] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [generating, setGenerating] = useState(false);
 
@@ -143,6 +150,54 @@ export const AiPlannerPage: React.FC<AiPlannerPageProps> = ({ onNavigate }) => {
   useEffect(() => {
     void loadQuotaAndHistory();
   }, [loadQuotaAndHistory]);
+
+  // Reset quick-search when switching wizard steps
+  useEffect(() => {
+    setCatalogSearchQuery('');
+    setCatalogSuggestions([]);
+  }, [step]);
+
+  // Live debounced search against the permanent global catalog (Steps 3 & 4)
+  useEffect(() => {
+    const q = catalogSearchQuery.trim();
+    if (!q || (step !== 3 && step !== 4)) {
+      setCatalogSuggestions([]);
+      return undefined;
+    }
+    let cancelled = false;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setCatalogSearching(true);
+      try {
+        const res = await searchCatalogBooks(q, controller.signal);
+        if (!cancelled) {
+          setCatalogSuggestions(res?.local_matches.slice(0, 6) ?? []);
+        }
+      } catch {
+        if (!cancelled) setCatalogSuggestions([]);
+      } finally {
+        if (!cancelled) setCatalogSearching(false);
+      }
+    }, 220);
+    return () => {
+      cancelled = true;
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [catalogSearchQuery, step]);
+
+  const appendTitleToTextarea = (
+    title: string,
+    currentValue: string,
+    setter: React.Dispatch<React.SetStateAction<string>>
+  ) => {
+    const existing = parseMultilineList(currentValue);
+    if (!existing.some((tItem) => tItem.toLowerCase() === title.toLowerCase())) {
+      setter(existing.length > 0 ? `${existing.join('\n')}\n${title}` : title);
+    }
+    setCatalogSearchQuery('');
+    setCatalogSuggestions([]);
+  };
 
   const completedBooks = useMemo(
     () => books.filter((b) => b.status === 'completed'),
@@ -658,13 +713,55 @@ export const AiPlannerPage: React.FC<AiPlannerPageProps> = ({ onNavigate }) => {
                 )}
               </div>
 
-              <div>
+              <div className="space-y-2.5">
                 <label
                   htmlFor="ai-extra-completed"
-                  className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
+                  className="block text-xs font-semibold uppercase tracking-wide text-muted"
                 >
                   {t('aiPlanner.extraCompletedLabel')}
                 </label>
+
+                {/* Live Global Catalog Quick-Picker */}
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted" />
+                  <input
+                    type="text"
+                    value={catalogSearchQuery}
+                    onChange={(e) => setCatalogSearchQuery(e.target.value)}
+                    placeholder={t('aiPlanner.catalogSearchPlaceholder')}
+                    className="w-full rounded-xl border border-line bg-surface pl-9 pr-9 py-2 text-xs sm:text-sm text-primary placeholder:text-muted/60 focus:border-accent focus:outline-none"
+                  />
+                  {catalogSearching && (
+                    <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 animate-spin text-accent" />
+                  )}
+                  {catalogSuggestions.length > 0 && (
+                    <div className="absolute z-20 mt-1 w-full rounded-xl border border-line bg-surface shadow-xl divide-y divide-line overflow-hidden">
+                      {catalogSuggestions.map((match) => (
+                        <button
+                          key={match.id}
+                          type="button"
+                          onClick={() =>
+                            appendTitleToTextarea(
+                              match.title,
+                              extraCompletedText,
+                              setExtraCompletedText
+                            )
+                          }
+                          className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs hover:bg-elevated transition"
+                        >
+                          <span className="min-w-0 truncate">
+                            <strong className="text-primary">{match.title}</strong>
+                            {match.authors[0]?.name && (
+                              <span className="text-muted"> — {match.authors[0].name}</span>
+                            )}
+                          </span>
+                          <Plus className="h-3.5 w-3.5 shrink-0 text-accent" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 <textarea
                   id="ai-extra-completed"
                   rows={4}
@@ -680,13 +777,54 @@ export const AiPlannerPage: React.FC<AiPlannerPageProps> = ({ onNavigate }) => {
           {/* STEP 4: Wishlist + AI Additions Toggle + Generate */}
           {step === 4 && (
             <div className="space-y-5">
-              <div>
-                <label
-                  htmlFor="ai-wishlist"
-                  className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
-                >
-                  {t('aiPlanner.wishlistLabel')}
-                </label>
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="ai-wishlist"
+                    className="block text-xs font-semibold uppercase tracking-wide text-muted"
+                  >
+                    {t('aiPlanner.wishlistLabel')}
+                  </label>
+                  <span className="text-[11px] text-accent">{t('aiPlanner.catalogBadge')}</span>
+                </div>
+
+                {/* Live Global Catalog Quick-Picker */}
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted" />
+                  <input
+                    type="text"
+                    value={catalogSearchQuery}
+                    onChange={(e) => setCatalogSearchQuery(e.target.value)}
+                    placeholder={t('aiPlanner.catalogSearchPlaceholder')}
+                    className="w-full rounded-xl border border-line bg-surface pl-9 pr-9 py-2 text-xs sm:text-sm text-primary placeholder:text-muted/60 focus:border-accent focus:outline-none"
+                  />
+                  {catalogSearching && (
+                    <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 animate-spin text-accent" />
+                  )}
+                  {catalogSuggestions.length > 0 && (
+                    <div className="absolute z-20 mt-1 w-full rounded-xl border border-line bg-surface shadow-xl divide-y divide-line overflow-hidden">
+                      {catalogSuggestions.map((match) => (
+                        <button
+                          key={match.id}
+                          type="button"
+                          onClick={() =>
+                            appendTitleToTextarea(match.title, wishlistText, setWishlistText)
+                          }
+                          className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-xs hover:bg-elevated transition"
+                        >
+                          <span className="min-w-0 truncate">
+                            <strong className="text-primary">{match.title}</strong>
+                            {match.authors[0]?.name && (
+                              <span className="text-muted"> — {match.authors[0].name}</span>
+                            )}
+                          </span>
+                          <Plus className="h-3.5 w-3.5 shrink-0 text-accent" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 <textarea
                   id="ai-wishlist"
                   rows={4}

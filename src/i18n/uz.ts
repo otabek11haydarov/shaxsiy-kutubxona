@@ -687,6 +687,8 @@ export const uz = {
   'aiPlanner.historyOpenBtn': 'Ochish',
   'aiPlanner.toastGenerated': 'Shaxsiy 1 yillik AI mutolaa rejangiz tayyor!',
   'aiPlanner.toastApplied': '{applied} ta kitob javoningizga saqlandi ({skipped} ta o‘tkazib yuborildi).',
+  'aiPlanner.catalogSearchPlaceholder': "Katalogdan kitob qidirib bir bosishda qo'shing...",
+  'aiPlanner.catalogBadge': 'Tizim katalogidagi kitoblar avtomatik ulanadi',
 } as const;
 
 export type TranslationKey = keyof typeof uz;

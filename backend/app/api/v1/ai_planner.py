@@ -123,12 +123,58 @@ async def generate_ai_reading_plan_endpoint(
         (await db.execute(select(Genre.slug).order_by(Genre.slug))).scalars().all()
     )
 
+    # Load permanent global verified catalog books so Gemini prefers existing catalog titles/pages/covers
+    excluded_norm_set = {
+        normalize_text(t)
+        for t in (*existing_completed, *existing_reading, *payload.extra_completed_books)
+        if normalize_text(t)
+    }
+    catalog_rows = (
+        await db.execute(
+            select(Book)
+            .options(
+                selectinload(Book.book_authors).selectinload(BookAuthor.author),
+                selectinload(Book.book_genres).selectinload(BookGenre.genre),
+            )
+            .where(
+                Book.deleted_at.is_(None),
+                Book.verification_status == VerificationStatus.verified,
+            )
+            .order_by(desc(Book.readers_count), Book.title.asc())
+            .limit(200)
+        )
+    ).scalars().all()
+
+    verified_catalog: list[dict[str, object]] = []
+    for cb in catalog_rows:
+        if cb.normalized_title in excluded_norm_set:
+            continue
+        primary_author = next(
+            (ba.author.name for ba in cb.book_authors if ba.author is not None),
+            "Noma'lum muallif",
+        )
+        sorted_genres = sorted(
+            [bg for bg in cb.book_genres if bg.genre is not None],
+            key=lambda bg: (not bg.is_primary, bg.genre.slug),
+        )
+        primary_slug = sorted_genres[0].genre.slug if sorted_genres else "boshqa"
+        verified_catalog.append(
+            {
+                "title": cb.title,
+                "author": primary_author,
+                "genre_slug": primary_slug,
+                "pages": cb.default_pages or 250,
+                "difficulty": cb.difficulty.value,
+            }
+        )
+
     try:
         generated_plan, model_used = await generate_reading_plan(
             payload,
             existing_completed=existing_completed,
             existing_reading=existing_reading,
             available_genre_slugs=genre_slugs,
+            verified_catalog=verified_catalog,
         )
     except AiServiceUnavailableError as exc:
         raise HTTPException(

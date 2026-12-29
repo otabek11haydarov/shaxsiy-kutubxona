@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import Any
 
 from google import genai
 from google.genai import types
@@ -30,6 +31,7 @@ def _build_prompts(
     existing_completed: list[str],
     existing_reading: list[str],
     available_genre_slugs: list[str],
+    verified_catalog: list[dict[str, Any]] | None = None,
 ) -> tuple[str, str]:
     yearly_budget = request.daily_page_goal * 330
     all_completed = list(dict.fromkeys([*existing_completed, *request.extra_completed_books]))
@@ -65,10 +67,15 @@ def _build_prompts(
         "6. Keep each book's `reason` to 1 crisp, personalized sentence explaining why it fits this reader. "
         "Keep `overview` to 2–3 sentences and `strategy_notes` to 2–4 short actionable bullets.\n"
         "7. Recommend ONLY real, well-known published books with accurate authors and realistic page counts.\n"
-        f"8. {lang_directive}"
+        "8. The platform already maintains a permanent verified global catalog (`platform_verified_catalog_books`) "
+        "with high-resolution covers and curated page counts. Whenever a book in `platform_verified_catalog_books` "
+        "matches the reader's wishlist, profession, interests, or language, prefer its exact `title`, `author`, "
+        "`genre_slug`, `pages` (as `estimated_pages`), and `difficulty` so it links seamlessly to the existing catalog entry. "
+        "You may also recommend any other real published books outside the catalog whenever they better fit the reader.\n"
+        f"9. {lang_directive}"
     )
 
-    user_payload = {
+    user_payload: dict[str, Any] = {
         "occupation_or_study": request.occupation,
         "interests": request.interests,
         "daily_page_goal": request.daily_page_goal,
@@ -80,6 +87,8 @@ def _build_prompts(
         "allow_ai_additions": request.allow_ai_additions,
         "output_language": request.language,
     }
+    if verified_catalog:
+        user_payload["platform_verified_catalog_books"] = verified_catalog[:200]
     user_prompt = (
         "Generate a personalized 1-year quarterly reading plan matching the JSON schema for this reader profile:\n"
         + json.dumps(user_payload, ensure_ascii=False, indent=2)
@@ -124,6 +133,7 @@ async def generate_reading_plan(
     existing_completed: list[str],
     existing_reading: list[str],
     available_genre_slugs: list[str],
+    verified_catalog: list[dict[str, Any]] | None = None,
     timeout_seconds: float = 45.0,
 ) -> tuple[AiGeneratedPlan, str]:
     """
@@ -146,6 +156,7 @@ async def generate_reading_plan(
         existing_completed=existing_completed,
         existing_reading=existing_reading,
         available_genre_slugs=available_genre_slugs,
+        verified_catalog=verified_catalog,
     )
 
     try:

@@ -713,4 +713,6 @@ export const en: Record<TranslationKey, string> = {
   'aiPlanner.historyOpenBtn': 'Open',
   'aiPlanner.toastGenerated': 'Your personalized 1-year AI reading plan is ready!',
   'aiPlanner.toastApplied': 'Added {applied} books to your shelves ({skipped} skipped).',
+  'aiPlanner.catalogSearchPlaceholder': 'Search the global catalog to add in 1 click...',
+  'aiPlanner.catalogBadge': 'Matches verified global catalog books automatically',
 };
