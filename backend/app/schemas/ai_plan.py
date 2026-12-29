@@ -33,18 +33,18 @@ _GENRE_SLUG_SET = frozenset(VALID_GENRE_SLUGS)
 
 
 class AiPlannedBook(BaseModel):
-    title: str = Field(..., min_length=1, max_length=255)
-    author: str = Field(..., min_length=1, max_length=255)
+    title: str
+    author: str
     genre_slug: str = Field(
         default="boshqa",
         description=(
             "Catalog genre slug matching one of: " + ", ".join(VALID_GENRE_SLUGS)
         ),
     )
-    estimated_pages: int = Field(..., gt=0, le=5000)
+    estimated_pages: int
     difficulty: Literal["easy", "medium", "heavy"] = "medium"
     is_ai_addition: bool = False
-    reason: str = Field(..., min_length=1, max_length=500)
+    reason: str
 
     @field_validator("genre_slug", mode="before")
     @classmethod
@@ -55,10 +55,28 @@ class AiPlannedBook(BaseModel):
             return slug
         return "boshqa"
 
-    @field_validator("title", "author", "reason", mode="before")
+    @field_validator("title", "author", mode="before")
     @classmethod
-    def strip_text(cls, value: Any) -> str:
-        return str(value or "").strip()
+    def strip_short_text(cls, value: Any) -> str:
+        cleaned = str(value or "").strip()
+        if not cleaned:
+            raise ValueError("Field cannot be empty")
+        return cleaned[:255]
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def strip_reason(cls, value: Any) -> str:
+        cleaned = str(value or "").strip()
+        if not cleaned:
+            raise ValueError("reason cannot be empty")
+        return cleaned[:500]
+
+    @field_validator("estimated_pages")
+    @classmethod
+    def validate_estimated_pages(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("estimated_pages must be >= 1")
+        return min(value, 10000)
 
 
 class AiQuartersPlan(BaseModel):
@@ -75,11 +93,40 @@ class AiReservePlan(BaseModel):
 
 
 class AiGeneratedPlan(BaseModel):
-    overview: str = Field(..., min_length=1, max_length=1200)
-    yearly_page_budget: int = Field(..., gt=0)
+    overview: str
+    yearly_page_budget: int
     quarters: AiQuartersPlan
     reserve: AiReservePlan
-    strategy_notes: list[str] = Field(default_factory=list, max_length=6)
+    strategy_notes: list[str] = Field(default_factory=list)
+
+    @field_validator("overview", mode="before")
+    @classmethod
+    def validate_overview(cls, value: Any) -> str:
+        cleaned = str(value or "").strip()
+        if not cleaned:
+            raise ValueError("overview cannot be empty")
+        return cleaned[:1200]
+
+    @field_validator("yearly_page_budget")
+    @classmethod
+    def validate_yearly_page_budget(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("yearly_page_budget must be >= 1")
+        return value
+
+    @field_validator("strategy_notes", mode="before")
+    @classmethod
+    def validate_strategy_notes(cls, value: Any) -> list[str]:
+        if not isinstance(value, list):
+            return []
+        out: list[str] = []
+        for item in value:
+            cleaned = str(item or "").strip()
+            if cleaned:
+                out.append(cleaned[:400])
+            if len(out) >= 6:
+                break
+        return out
 
 
 class AiPlanGenerateRequest(BaseModel):

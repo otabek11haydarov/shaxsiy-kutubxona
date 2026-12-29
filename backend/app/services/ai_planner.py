@@ -96,35 +96,62 @@ def _build_prompts(
     return system_instruction, user_prompt
 
 
+_FALLBACK_GEMINI_MODELS: tuple[str, ...] = (
+    "gemini-3.5-flash-lite",
+    "gemini-3.5-flash",
+)
+
+
 def _call_gemini_sync(
     *,
     api_key: str,
     model_name: str,
     system_instruction: str,
     user_prompt: str,
-) -> AiGeneratedPlan:
+) -> tuple[AiGeneratedPlan, str]:
     client = genai.Client(api_key=api_key)
-    response = client.models.generate_content(
-        model=model_name,
-        contents=user_prompt,
-        config=types.GenerateContentConfig(
-            system_instruction=system_instruction,
-            response_mime_type="application/json",
-            response_schema=AiGeneratedPlan,
-            temperature=0.4,
-        ),
-    )
+    candidates = list(dict.fromkeys([model_name, *_FALLBACK_GEMINI_MODELS]))
+    last_exc: Exception | None = None
 
-    parsed = getattr(response, "parsed", None)
-    if isinstance(parsed, AiGeneratedPlan):
-        return parsed
-    if parsed is not None:
-        return AiGeneratedPlan.model_validate(parsed)
+    for candidate in candidates:
+        try:
+            response = client.models.generate_content(
+                model=candidate,
+                contents=user_prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_instruction,
+                    response_mime_type="application/json",
+                    response_schema=AiGeneratedPlan,
+                    temperature=0.4,
+                ),
+            )
+            raw_text = (getattr(response, "text", None) or "").strip()
+            if raw_text:
+                return AiGeneratedPlan.model_validate_json(raw_text), candidate
 
-    raw_text = (getattr(response, "text", None) or "").strip()
-    if not raw_text:
-        raise ValueError("Gemini bo'sh javob qaytardi.")
-    return AiGeneratedPlan.model_validate_json(raw_text)
+            parsed = getattr(response, "parsed", None)
+            if parsed is not None:
+                return AiGeneratedPlan.model_validate(parsed), candidate
+
+            raise ValueError("Gemini bo'sh javob qaytardi.")
+        except Exception as exc:
+            err_lower = str(exc).lower()
+            is_model_unavailable = (
+                "404" in err_lower
+                or "not_found" in err_lower
+                or "no longer available" in err_lower
+                or "503" in err_lower
+                or "unavailable" in err_lower
+                or "high demand" in err_lower
+                or "overloaded" in err_lower
+            )
+            last_exc = exc
+            if is_model_unavailable and candidate != candidates[-1]:
+                continue
+            raise
+
+    assert last_exc is not None
+    raise last_exc
 
 
 async def generate_reading_plan(
@@ -134,11 +161,11 @@ async def generate_reading_plan(
     existing_reading: list[str],
     available_genre_slugs: list[str],
     verified_catalog: list[dict[str, Any]] | None = None,
-    timeout_seconds: float = 45.0,
+    timeout_seconds: float = 75.0,
 ) -> tuple[AiGeneratedPlan, str]:
     """
-    Call Google Gemini (`gemini-2.5-flash`) via `google-genai` SDK inside a worker thread
-    with a 45-second timeout and strict Pydantic Structured Output validation.
+    Call Google Gemini (`gemini-3.5-flash-lite`) via `google-genai` SDK inside a worker thread
+    with a timeout, automatic fallback on deprecated 404 models, and strict Pydantic validation.
     """
     settings = get_settings()
     if not settings.has_gemini_config:
@@ -150,7 +177,9 @@ async def generate_reading_plan(
         raise AiServiceUnavailableError(msg)
 
     api_key = settings.gemini_api_key.strip()
-    model_name = (settings.gemini_model or "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+    model_name = (
+        (settings.gemini_model or "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+    )
     system_instruction, user_prompt = _build_prompts(
         request=request,
         existing_completed=existing_completed,
@@ -160,7 +189,7 @@ async def generate_reading_plan(
     )
 
     try:
-        plan = await asyncio.wait_for(
+        plan, actual_model = await asyncio.wait_for(
             asyncio.to_thread(
                 _call_gemini_sync,
                 api_key=api_key,
@@ -182,4 +211,4 @@ async def generate_reading_plan(
     if plan.yearly_page_budget <= 0:
         plan = plan.model_copy(update={"yearly_page_budget": expected_budget})
 
-    return plan, model_name
+    return plan, actual_model

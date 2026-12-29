@@ -4,7 +4,10 @@ import uuid
 from unittest.mock import AsyncMock, patch
 
 import httpx
+import pydantic
 import pytest
+from google import genai
+from google.genai import _transformers, types
 from sqlalchemy import delete, or_, select
 
 from app.core.config import get_settings
@@ -138,6 +141,41 @@ def _sample_ai_plan(new_book_title: str, skipped_title: str) -> AiGeneratedPlan:
     )
 
 
+def test_google_genai_response_schema_builds_without_validation_error():
+    cfg = types.GenerateContentConfig(
+        response_mime_type="application/json",
+        response_schema=AiGeneratedPlan,
+    )
+    client = genai.Client(api_key="dummy-key")
+    schema = _transformers.t_schema(client._api_client, cfg.response_schema)
+    assert isinstance(schema, types.Schema)
+    assert schema.properties is not None
+    assert "yearly_page_budget" in schema.properties
+    assert "quarters" in schema.properties
+    assert "reserve" in schema.properties
+
+    # Post-parse business validators still enforce yearly_page_budget >= 1 and estimated_pages >= 1
+    with pytest.raises(pydantic.ValidationError):
+        AiPlannedBook(
+            title="Test",
+            author="Author",
+            genre_slug="tarix",
+            estimated_pages=0,
+            difficulty="easy",
+            is_ai_addition=False,
+            reason="Reason",
+        )
+
+    with pytest.raises(pydantic.ValidationError):
+        AiGeneratedPlan(
+            overview="Overview",
+            yearly_page_budget=0,
+            quarters=AiQuartersPlan(),
+            reserve=AiReservePlan(),
+            strategy_notes=[],
+        )
+
+
 async def test_ai_planner_missing_key_returns_503(
     monkeypatch: pytest.MonkeyPatch,
     cleanup_stage4_ai_tests,
@@ -224,7 +262,10 @@ async def test_ai_planner_generate_rate_limit_admin_unlimited_and_apply_protects
         assert comp_res.status_code == 201
         completed_ub_id = comp_res.json()["id"]
 
-        with patch("app.services.ai_planner._call_gemini_sync", return_value=mock_plan):
+        with patch(
+            "app.services.ai_planner._call_gemini_sync",
+            return_value=(mock_plan, "gemini-3.5-flash-lite"),
+        ):
             r1 = await user_client.post("/api/v1/ai/reading-plan/generate", json=req_body)
             assert r1.status_code == 200
             d1 = r1.json()
@@ -282,7 +323,10 @@ async def test_ai_planner_generate_rate_limit_admin_unlimited_and_apply_protects
             await _login_google(admin_client, sub=admin_sub, email=admin_email, name="AI Admin")
         ).status_code == 200
 
-        with patch("app.services.ai_planner._call_gemini_sync", return_value=mock_plan):
+        with patch(
+            "app.services.ai_planner._call_gemini_sync",
+            return_value=(mock_plan, "gemini-3.5-flash-lite"),
+        ):
             for _ in range(3):
                 res = await admin_client.post("/api/v1/ai/reading-plan/generate", json=req_body)
                 assert res.status_code == 200
