@@ -142,6 +142,7 @@ class BulkImportItem(BaseModel):
 
 class BulkImportRequest(BaseModel):
     items: list[BulkImportItem] = Field(..., min_length=1, max_length=500)
+    prefer_catalog_pages: bool = False
 
 
 class BulkImportResponse(BaseModel):

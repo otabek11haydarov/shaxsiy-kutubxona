@@ -547,7 +547,7 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setImportingStarter(true);
     try {
       const payloadItems = SEED_BOOKS.map((book, idx) => mapBookToBulkImportItem(book, idx));
-      const result = await bulkImportShelves(payloadItems);
+      const result = await bulkImportShelves(payloadItems, { preferCatalogPages: true });
       const existingIds = new Set(result.books.map((b) => b.id));
       const merged = [...result.books, ...books.filter((b) => !existingIds.has(b.id))];
       setBooks(merged);

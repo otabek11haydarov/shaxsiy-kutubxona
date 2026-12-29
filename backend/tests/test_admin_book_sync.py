@@ -79,10 +79,11 @@ async def test_admin_book_default_pages_syncs_user_books_and_analytics(
             assert login_res.status_code == 200
 
         # 1. Create catalog book with 600 default pages
+        book_title = f"Pytest Tarixi {uuid.uuid4().hex[:6]}"
         book_res = await client.post(
             "/api/v1/books",
             json={
-                "title": f"Pytest Tarixi {uuid.uuid4().hex[:6]}",
+                "title": book_title,
                 "author_names": ["Alixonto'ra Sog'uniy"],
                 "genre_slugs": ["tarix"],
                 "default_pages": 600,
@@ -107,6 +108,7 @@ async def test_admin_book_default_pages_syncs_user_books_and_analytics(
             },
         )
         assert shelf_res.status_code == 201
+        shelf_id = shelf_res.json()["id"]
         assert shelf_res.json()["total_pages"] == 600
 
         # 3. Admin updates catalog default_pages from 600 -> 666
@@ -129,3 +131,25 @@ async def test_admin_book_default_pages_syncs_user_books_and_analytics(
         q1 = next(q for q in boot["summary"]["quarterly_progress"] if q["quarter"] == "Q1")
         assert q1["total_pages"] == 666
         assert q1["read_pages"] == 309
+
+        # 5. Starter-plan bulk-import with prefer_catalog_pages=True also gets 666 even if seed sends 600
+        del_res = await client.delete(f"/api/v1/shelves/{shelf_id}")
+        assert del_res.status_code == 204
+        bulk_res = await client.post(
+            "/api/v1/shelves/bulk-import",
+            json={
+                "prefer_catalog_pages": True,
+                "items": [
+                    {
+                        "title": book_title,
+                        "status": "reading",
+                        "format": "paper",
+                        "quarter": "Q1",
+                        "total_pages": 600,
+                        "current_page": 50,
+                    }
+                ],
+            },
+        )
+        assert bulk_res.status_code == 201
+        assert bulk_res.json()["items"][0]["total_pages"] == 666

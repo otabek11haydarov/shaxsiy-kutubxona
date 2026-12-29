@@ -34,7 +34,7 @@ export const SEED_BOOKS: Book[] = [
     track: 'parallel',
     quarter: 'Q1',
     reserveCategory: null,
-    totalPages: 600,
+    totalPages: 666,
     currentPage: 0,
     rating: null,
     notes: "Asosan bo'sh vaqtlarda, rejadan tashqari o'qiladi.",

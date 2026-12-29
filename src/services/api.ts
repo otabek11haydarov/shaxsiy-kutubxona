@@ -557,12 +557,16 @@ export async function addBookToShelf(payload: CreateShelfBookPayload): Promise<B
 }
 
 export async function bulkImportShelves(
-  items: BulkImportShelfItemPayload[]
+  items: BulkImportShelfItemPayload[],
+  options?: { preferCatalogPages?: boolean }
 ): Promise<{ importedCount: number; skippedCount: number; books: Book[] }> {
   const res = await apiFetch('/shelves/bulk-import', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ items }),
+    body: JSON.stringify({
+      items,
+      ...(options?.preferCatalogPages ? { prefer_catalog_pages: true } : {}),
+    }),
   });
   if (!res.ok) {
     throw new ApiError(

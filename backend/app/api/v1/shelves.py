@@ -377,7 +377,12 @@ async def bulk_import_shelves(
             skipped_count += 1
             continue
 
-        total_pages = max(1, item.total_pages)
+        resolved_pages = (
+            book.default_pages
+            if payload.prefer_catalog_pages and book.default_pages and book.default_pages > 0
+            else item.total_pages
+        )
+        total_pages = max(1, resolved_pages)
         current_page = (
             total_pages
             if item.status == ShelfStatus.completed
