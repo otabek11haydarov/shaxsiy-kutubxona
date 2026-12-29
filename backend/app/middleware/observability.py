@@ -31,6 +31,7 @@ _SENSITIVE_KEY_TOKENS = (
     "cookie",
     "authorization",
     "jwt",
+    "api_key",
 )
 _MAX_JSON_BUFFER_BYTES = 65536
 _MAX_REQUEST_SUMMARY_BYTES = 2048
@@ -40,6 +41,8 @@ _SCRUB_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"), "[REDACTED_JWT]"),
     # Supabase service keys
     (re.compile(r"sb_secret_[A-Za-z0-9_-]+"), "[REDACTED_SUPABASE_KEY]"),
+    # Google / Gemini API keys
+    (re.compile(r"AIza[A-Za-z0-9_-]{30,}"), "[REDACTED_GEMINI_KEY]"),
     # Bearer tokens
     (re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+"), "Bearer [REDACTED]"),
     # Cookie access_token values

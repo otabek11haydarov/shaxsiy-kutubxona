@@ -14,6 +14,7 @@ export type ActiveView =
   | 'want_to_read'
   | 'completed'
   | 'reserve'
+  | 'ai_planner'
   | 'admin'
   | 'reels';
 

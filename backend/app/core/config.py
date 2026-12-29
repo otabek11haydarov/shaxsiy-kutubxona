@@ -72,6 +72,11 @@ class Settings(BaseSettings):
     telegram_bot_token: str = ""
     telegram_channel_id: str = ""
 
+    # Stage 4: AI Reading Plan Generator (Google Gemini API)
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
+    ai_daily_limit_per_user: int = 3
+
     @property
     def async_database_url(self) -> str:
         return normalize_async_database_url(self.database_url)
@@ -158,6 +163,11 @@ class Settings(BaseSettings):
             and "[YOUR-" not in self.supabase_url
             and bool(self.effective_supabase_service_key)
         )
+
+    @property
+    def has_gemini_config(self) -> bool:
+        key = self.gemini_api_key.strip()
+        return bool(key) and "<your-" not in key and "your-" not in key
 
     @property
     def is_fully_configured(self) -> bool:

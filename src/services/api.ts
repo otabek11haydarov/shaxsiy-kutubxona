@@ -1259,3 +1259,147 @@ export async function publishReelTelegramJob(
   }
   return (await res.json()) as ReelTelegramPublishResponse;
 }
+
+// ============================================================================
+// Stage 4: AI Reading Plan Generator (Google Gemini)
+// ============================================================================
+
+export type AiBookDifficulty = 'easy' | 'medium' | 'heavy';
+
+export interface AiPlannedBook {
+  title: string;
+  author: string;
+  genre_slug: string;
+  estimated_pages: number;
+  difficulty: AiBookDifficulty;
+  is_ai_addition: boolean;
+  reason: string;
+}
+
+export interface AiQuartersPlan {
+  Q1: AiPlannedBook[];
+  Q2: AiPlannedBook[];
+  Q3: AiPlannedBook[];
+  Q4: AiPlannedBook[];
+}
+
+export interface AiReservePlan {
+  year2: AiPlannedBook[];
+  paper_reread: AiPlannedBook[];
+  free_time: AiPlannedBook[];
+}
+
+export interface AiGeneratedPlan {
+  overview: string;
+  yearly_page_budget: number;
+  quarters: AiQuartersPlan;
+  reserve: AiReservePlan;
+  strategy_notes: string[];
+}
+
+export interface AiPlanGeneratePayload {
+  occupation: string;
+  interests: string[];
+  daily_page_goal: number;
+  book_languages: ('uz' | 'ru' | 'en')[];
+  extra_completed_books: string[];
+  wishlist_books: string[];
+  allow_ai_additions: boolean;
+  language: 'uz' | 'en';
+}
+
+export interface AiPlanQuota {
+  daily_limit: number;
+  used_today: number;
+  remaining_today: number;
+  is_unlimited: boolean;
+}
+
+export interface AiPlanGenerateResult {
+  plan_id: string;
+  plan: AiGeneratedPlan;
+  model_used: string;
+  remaining_today: number;
+  is_unlimited: boolean;
+  created_at: string;
+}
+
+export interface AiPlanHistoryEntry {
+  id: string;
+  language: string;
+  profile_input: Record<string, unknown>;
+  plan: AiGeneratedPlan;
+  model_used: string;
+  applied_at: string | null;
+  created_at: string;
+}
+
+export interface AiPlanApplyPayload {
+  mode: 'merge' | 'replace_plan';
+  excluded_titles: string[];
+}
+
+export interface AiPlanApplyResult {
+  applied_count: number;
+  skipped_count: number;
+  created_catalog_books: number;
+}
+
+export async function fetchAiPlanQuota(): Promise<AiPlanQuota> {
+  const res = await apiFetch('/ai/reading-plan/quota', { method: 'GET' });
+  if (!res.ok) {
+    throw new ApiError(
+      res.status,
+      await extractErrorDetail(res, 'AI kvota ma’lumotini yuklab bo‘lmadi.')
+    );
+  }
+  return (await res.json()) as AiPlanQuota;
+}
+
+export async function generateAiReadingPlan(
+  payload: AiPlanGeneratePayload
+): Promise<AiPlanGenerateResult> {
+  const res = await apiFetch('/ai/reading-plan/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new ApiError(
+      res.status,
+      await extractErrorDetail(res, 'AI mutolaa rejasini yaratib bo‘lmadi.')
+    );
+  }
+  return (await res.json()) as AiPlanGenerateResult;
+}
+
+export async function fetchAiPlanHistory(limit = 10): Promise<AiPlanHistoryEntry[]> {
+  const res = await apiFetch(`/ai/reading-plan/history?limit=${limit}`, {
+    method: 'GET',
+  });
+  if (!res.ok) {
+    throw new ApiError(
+      res.status,
+      await extractErrorDetail(res, 'Oldingi AI rejalar tarixini yuklab bo‘lmadi.')
+    );
+  }
+  return (await res.json()) as AiPlanHistoryEntry[];
+}
+
+export async function applyAiReadingPlan(
+  planId: string,
+  payload: AiPlanApplyPayload
+): Promise<AiPlanApplyResult> {
+  const res = await apiFetch(`/ai/reading-plan/${planId}/apply`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new ApiError(
+      res.status,
+      await extractErrorDetail(res, 'AI rejani javonga saqlab bo‘lmadi.')
+    );
+  }
+  return (await res.json()) as AiPlanApplyResult;
+}

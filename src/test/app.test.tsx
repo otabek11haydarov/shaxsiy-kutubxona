@@ -1176,4 +1176,116 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
       URL.revokeObjectURL = origRevokeObjectURL;
     }
   });
+
+  it('11. AI Reja (Stage 4) 4-bosqichli ustasi ishlaydi, natijani ko‘rsatadi va javonga saqlaydi', async () => {
+    const user = userEvent.setup();
+    const mockPlan = {
+      overview: 'Data Analytics va tarix bo‘yicha 1 yillik muvozanatli reja.',
+      yearly_page_budget: 6600,
+      quarters: {
+        Q1: [
+          {
+            title: 'Designing Data-Intensive Applications',
+            author: 'Martin Kleppmann',
+            genre_slug: 'data-va-sport',
+            estimated_pages: 420,
+            difficulty: 'heavy',
+            is_ai_addition: true,
+            reason: 'Data Engineering poydevori uchun ideal kitob.',
+          },
+        ],
+        Q2: [
+          {
+            title: 'Farengeyt 451',
+            author: 'Ray Bradbury',
+            genre_slug: 'ilmiy-fantastika',
+            estimated_pages: 220,
+            difficulty: 'easy',
+            is_ai_addition: false,
+            reason: 'Ilmiy-fantastika bilan muvozanat saqlash uchun.',
+          },
+        ],
+        Q3: [],
+        Q4: [],
+      },
+      reserve: { year2: [], paper_reread: [], free_time: [] },
+      strategy_notes: ['Og‘ir kitobdan keyin yengil badiiy asarga o‘ting.'],
+    };
+
+    let appliedPayload: unknown = null;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method || 'GET').toUpperCase();
+      if (url.includes('/bootstrap')) {
+        return jsonResponse({
+          user: MOCK_USER,
+          shelves: [makeApiUserBook()],
+          logs: [],
+          summary: makeAnalyticsSummary(),
+        });
+      }
+      if (url.includes('/ai/reading-plan/quota') && method === 'GET') {
+        return jsonResponse({
+          daily_limit: 3,
+          used_today: 0,
+          remaining_today: 3,
+          is_unlimited: false,
+        });
+      }
+      if (url.includes('/ai/reading-plan/history') && method === 'GET') {
+        return jsonResponse([]);
+      }
+      if (url.includes('/ai/reading-plan/generate') && method === 'POST') {
+        return jsonResponse({
+          plan_id: 'ai-plan-1',
+          plan: mockPlan,
+          model_used: 'gemini-2.5-flash',
+          remaining_today: 2,
+          is_unlimited: false,
+          created_at: new Date().toISOString(),
+        });
+      }
+      if (url.endsWith('/ai/reading-plan/ai-plan-1/apply') && method === 'POST') {
+        appliedPayload = JSON.parse(String(init?.body || '{}'));
+        return jsonResponse({
+          applied_count: 1,
+          skipped_count: 1,
+          created_catalog_books: 1,
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    renderWithOAuth();
+    expect(await screen.findByText('Otabek Haydarov')).toBeInTheDocument();
+
+    const aiNavBtns = screen.getAllByRole('button', { name: /AI Reja/i });
+    await user.click(aiNavBtns[0]);
+    expect(await screen.findByRole('heading', { name: /AI Mutolaa Rejasi/i })).toBeInTheDocument();
+
+    // Step 1 -> Step 2 -> Step 3 -> Step 4
+    await user.type(screen.getByLabelText(/Kasbingiz/i), 'Data Analytics talabasi');
+    await user.click(screen.getByRole('button', { name: /Keyingi qadam/i }));
+    await user.click(screen.getByRole('button', { name: /Keyingi qadam/i }));
+    await user.click(screen.getByRole('button', { name: /Keyingi qadam/i }));
+
+    // Generate plan
+    await user.click(screen.getByRole('button', { name: /AI Reja yaratish/i }));
+    expect(
+      await screen.findByText(/Designing Data-Intensive Applications/i)
+    ).toBeInTheDocument();
+    expect(screen.getByText(/AI tavsiyasi/i)).toBeInTheDocument();
+
+    // Uncheck "Farengeyt 451" and apply plan
+    const farengeytCheckbox = screen.getByLabelText(/Farengeyt 451/i);
+    await user.click(farengeytCheckbox);
+    await user.click(screen.getByRole('button', { name: /Rejani javonimga saqlash/i }));
+
+    expect(await screen.findByRole('button', { name: /O'qimoqchi bo'lganlarimga o'tish/i })).toBeInTheDocument();
+    expect(appliedPayload).toEqual({
+      mode: 'merge',
+      excluded_titles: ['Farengeyt 451'],
+    });
+  });
 });

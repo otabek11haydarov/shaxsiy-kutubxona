@@ -17,6 +17,7 @@ import { LogPagesModal } from './components/LogPagesModal';
 import { BookDetailDrawer } from './components/BookDetailDrawer';
 import { LoginPage } from './pages/LoginPage';
 import { AdminPage } from './pages/AdminPage';
+import { AiPlannerPage } from './pages/AiPlannerPage';
 import { ReelsStudioPage } from './pages/ReelsStudioPage';
 import { ReadingShelf } from './pages/ReadingShelf';
 import { PlanShelf } from './pages/PlanShelf';
@@ -276,6 +277,8 @@ const AppShell: React.FC = () => {
               onOpenAddBook={handleOpenAddBook}
             />
           )}
+
+          {activeView === 'ai_planner' && <AiPlannerPage onNavigate={setActiveView} />}
 
           {activeView === 'admin' && isAdminRole(user.role) && <AdminPage />}
 

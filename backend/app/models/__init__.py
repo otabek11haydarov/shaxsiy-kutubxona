@@ -1,3 +1,4 @@
+from app.models.ai_plan import AiReadingPlan
 from app.models.catalog import (
     Author,
     AuthorRole,
@@ -26,6 +27,7 @@ from app.models.user_shelf import (
 
 __all__ = [
     "AdminAuditLog",
+    "AiReadingPlan",
     "Author",
     "AuthorRole",
     "Book",

@@ -10,6 +10,7 @@ import {
   Download,
   RotateCcw,
   Shield,
+  Sparkles,
   Upload,
   X,
 } from 'lucide-react';
@@ -94,6 +95,12 @@ export const Layout: React.FC<LayoutProps> = ({
       shortLabel: t('status.short.want_to_read'),
       icon: CalendarRange,
       count: counts.want_to_read,
+    },
+    {
+      id: 'ai_planner',
+      label: t('nav.aiPlanner'),
+      shortLabel: 'AI',
+      icon: Sparkles,
     },
     {
       id: 'completed',
