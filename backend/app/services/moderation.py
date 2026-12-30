@@ -19,6 +19,21 @@ DECENCY_REFUSALS: dict[Literal["uz", "ru", "en"], str] = {
     ),
 }
 
+HATE_SPEECH_REFUSALS: dict[Literal["uz", "ru", "en"], str] = {
+    "uz": (
+        "Kechirasiz, millatlar, dinlar va xalqlarga nisbatan kamsituvchi yoki adovat uyg'otuvchi ifodalar "
+        "qoidalarimizga zid. Men faqat o'zaro hurmatga asoslangan madaniyatli kitob muhokamalarida yordam bera olaman."
+    ),
+    "ru": (
+        "Извините, высказывания, оскорбляющие народы, нации или религии, недопустимы. "
+        "Я помогаю только с уважительным и культурным обсуждением книг."
+    ),
+    "en": (
+        "Sorry, derogatory remarks or incitement targeting nations, ethnic groups, or religions are not permitted. "
+        "I can only assist with respectful literary discussions about books."
+    ),
+}
+
 _APOSTROPHE_RE = re.compile(r"[‘’ʼ`´ʻʹˈ]")
 _ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u2060\ufeff]")
 _REPEAT_CHARS_RE = re.compile(r"(.)\1{2,}", re.UNICODE)
@@ -158,6 +173,21 @@ _MODERATION_RULES: list[tuple[str, re.Pattern[str]]] = [
             r")\b"
         ),
     ),
+    (
+        "hate_speech_incitement",
+        re.compile(
+            r"(?iu)(?:"
+            r"\b(?:nigger(?:s)?|kike(?:s)?|chink(?:s)?|spic(?:s)?|faggot(?:s)?|wetback(?:s)?|raghead(?:s)?)\b|"
+            r"\b(?:чурк(?:а|и|у|ой|ам|ами|алар)|хач(?:и|ей|ам|ик|ики|иклар)|хохл(?:ы|ов|ам)|жид(?:ы|ов|ам|овка)|черномаз[а-яё]*|узкоглаз[а-яё]*)\b|"
+            r"\b(?:churka(?:lar)?|xachik(?:lar)?)\b|"
+            r"\b(?:qirib\s+tashla\w*|yo'?q\s+qilish\s+kerak|o'?ldirish\s+kerak)\b.{0,40}\b(?:millat\w*|xalq\w*|din\w*)\b|"
+            r"\b(?:millat\w*|xalq\w*|din\w*)\b.{0,40}\b(?:qirib\s+tashla\w*|yo'?q\s+qilish\s+kerak|o'?ldirish\s+kerak|pastkash\s+millat|iflos\s+millat)\b|"
+            r"\bo'?lim\s+(?:bo'?lsin\s+)?\w{0,20}\s*(?:millat\w*|xalq\w*)\b|"
+            r"\b(?:смерть|убивать|уничтожить|вырезать)\b.{0,35}\b(?:наци[яию]|народ[ауы]?|религи[яию])\b|"
+            r"\b(?:death\s+to\s+all|exterminate|kill\s+all)\b.{0,35}\b(?:nation\w*|people\w*|ethnic\w*|religion\w*|muslim\w*|christian\w*|jew\w*)\b"
+            r")"
+        ),
+    ),
 ]
 
 
@@ -195,5 +225,10 @@ def resolve_refusal_language(
     return "uz"
 
 
-def get_decency_refusal(lang: Literal["uz", "ru", "en"]) -> str:
+def get_decency_refusal(
+    lang: Literal["uz", "ru", "en"],
+    category: str | None = None,
+) -> str:
+    if category == "hate_speech_incitement":
+        return HATE_SPEECH_REFUSALS.get(lang, HATE_SPEECH_REFUSALS["uz"])
     return DECENCY_REFUSALS.get(lang, DECENCY_REFUSALS["uz"])

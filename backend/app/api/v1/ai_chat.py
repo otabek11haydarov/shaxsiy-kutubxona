@@ -415,7 +415,7 @@ async def send_ai_chat_message(
             ui_language=payload.language,
             category=mod_reason,
         )
-        refusal_text = get_decency_refusal(refusal_lang)
+        refusal_text = get_decency_refusal(refusal_lang, category=mod_reason)
         try:
             sf = get_session_factory()
             async with sf() as mod_db:
