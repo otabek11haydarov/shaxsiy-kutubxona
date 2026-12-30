@@ -1509,4 +1509,105 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
     expect(screen.queryByText(/Eski chala qism/i)).not.toBeInTheDocument();
     expect(postAttempt).toBe(2);
   });
+
+  it('14. Reels Studio: video uchun yozilgan iqtibos Iqtiboslarimga dublikatsiz avtomatik saqlanadi', async () => {
+    const user = userEvent.setup({ delay: null });
+    const superAdminUser = { ...MOCK_USER, role: 'super_admin' as const };
+    const shelfBook = makeApiUserBook({
+      id: 'ub-reel-quote-1',
+      book_id: 'book-reel-quote-1',
+      status: 'reading',
+      total_pages: 380,
+      current_page: 50,
+      quotes: [],
+      book: {
+        id: 'book-reel-quote-1',
+        title: "O'tkan kunlar",
+        authors: [{ id: 'a-q', name: 'Abdulla Qodiriy', role: 'author' }],
+        genres: [{ slug: 'ozbek-adabiyoti', name_uz: "O'zbek adabiyoti", is_primary: true }],
+        default_pages: 380,
+        difficulty: 'medium',
+        cover_url: null,
+        verification_status: 'verified',
+      },
+    });
+
+    const savedQuotes: Array<{
+      id: string;
+      user_book_id: string;
+      content: string;
+      page_number: number | null;
+      created_at: string;
+    }> = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method || 'GET').toUpperCase();
+      if (url.includes('/bootstrap')) {
+        return jsonResponse({
+          user: superAdminUser,
+          shelves: [{ ...shelfBook, quotes: savedQuotes }],
+          logs: [],
+          summary: makeAnalyticsSummary(),
+        });
+      }
+      if (url.includes('/reels/jobs') && method === 'GET') {
+        return jsonResponse([]);
+      }
+      if (url.endsWith('/shelves/ub-reel-quote-1/quotes') && method === 'POST') {
+        const body = JSON.parse(String(init?.body || '{}')) as { content: string };
+        const norm = body.content.trim().replace(/\s+/g, ' ').toLowerCase();
+        const existing = savedQuotes.find(
+          (q) => q.content.trim().replace(/\s+/g, ' ').toLowerCase() === norm
+        );
+        if (existing) {
+          return jsonResponse({ ...existing, already_exists: true }, 200);
+        }
+        const created = {
+          id: `q-${savedQuotes.length + 1}`,
+          user_book_id: 'ub-reel-quote-1',
+          content: body.content.trim(),
+          page_number: null,
+          created_at: new Date().toISOString(),
+        };
+        savedQuotes.push(created);
+        return jsonResponse({ ...created, already_exists: false }, 201);
+      }
+      return jsonResponse({}, 404);
+    });
+
+    renderWithOAuth();
+    expect(await screen.findByText('Otabek Haydarov')).toBeInTheDocument();
+
+    // Open Reels Studio
+    const reelsNavBtns = screen.getAllByRole('button', { name: /Reels Studio/i });
+    await user.click(reelsNavBtns[0]);
+    expect(await screen.findByRole('heading', { name: /Reels Studio/i })).toBeInTheDocument();
+
+    // Select book & verify checkbox is checked by default
+    const bookSelect = screen.getByRole('combobox');
+    await user.selectOptions(bookSelect, 'ub-reel-quote-1');
+
+    const alsoSaveCheckbox = screen.getByLabelText(/"Iqtiboslarim"ga ham saqlash/i) as HTMLInputElement;
+    expect(alsoSaveCheckbox.checked).toBe(true);
+
+    // Type quote and click 1-click "Iqtibosga saqlash"
+    const quoteInput = screen.getByLabelText(/Iqtibos matni/i);
+    await user.type(quoteInput, "O'tmishini bilmagan xalq kelajagini qura olmaydi.");
+    await user.click(screen.getByRole('button', { name: /Iqtibosga saqlash/i }));
+
+    expect(
+      await screen.findByText(/Iqtibos 'Iqtiboslarim' bo'limiga saqlandi/i)
+    ).toBeInTheDocument();
+    expect(savedQuotes.length).toBe(1);
+
+    // Navigate back to Dashboard and open BookDetailDrawer -> verify quote appears once immediately
+    const dashboardNavBtns = screen.getAllByRole('button', { name: /Bosh sahifa & Statistika/i });
+    await user.click(dashboardNavBtns[0]);
+    await user.click(await screen.findByRole('heading', { level: 3, name: /O'tkan kunlar/i }));
+
+    expect(
+      await screen.findByText(/O'tmishini bilmagan xalq kelajagini qura olmaydi\./i)
+    ).toBeInTheDocument();
+  });
 });

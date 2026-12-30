@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  BookmarkCheck,
+  BookmarkPlus,
   CheckCircle2,
   Clapperboard,
   Clock,
@@ -31,6 +33,7 @@ import {
   publishReelTelegramJob,
   uploadReadyReelVideo,
 } from '../services/api';
+import { normalizeUzbekSearch } from '../types/book';
 
 function stripOuterQuotes(value: string): string {
   let s = value.trim();
@@ -165,11 +168,16 @@ function formatShortTimestamp(iso: string, lang: 'uz' | 'en'): string {
 }
 
 export const ReelsStudioPage: React.FC = () => {
-  const { books, pushToast } = useLibraryStore();
+  const { books, addBook, addQuote, pushToast } = useLibraryStore();
   const { lang, t } = useI18n();
 
   // Studio mode: 'upload' (default, zero-FFmpeg) | 'generate' (FFmpeg from page)
   const [studioMode, setStudioMode] = useState<'upload' | 'generate'>('upload');
+
+  // Selected shelf book & automatic quote sync state
+  const [selectedUserBookId, setSelectedUserBookId] = useState<string>('');
+  const [alsoSaveToQuotes, setAlsoSaveToQuotes] = useState<boolean>(true);
+  const [savingQuote, setSavingQuote] = useState<boolean>(false);
 
   // Upload Ready Video (.mp4) state
   const [readyVideoFile, setReadyVideoFile] = useState<File | null>(null);
@@ -298,6 +306,7 @@ export const ReelsStudioPage: React.FC = () => {
   }, [books]);
 
   const handleQuickFillBook = (bookId: string) => {
+    setSelectedUserBookId(bookId);
     const selected = books.find((b) => b.id === bookId);
     if (!selected) return;
     setBookTitle(selected.title);
@@ -309,6 +318,153 @@ export const ReelsStudioPage: React.FC = () => {
     }
     setCaptionTouched(false);
   };
+
+  const resolvedShelfBook = useMemo(() => {
+    const normTitle = normalizeUzbekSearch(bookTitle);
+    if (selectedUserBookId) {
+      const selected = books.find((b) => b.id === selectedUserBookId);
+      if (selected && (!normTitle || normalizeUzbekSearch(selected.title) === normTitle)) {
+        return selected;
+      }
+    }
+    if (normTitle) {
+      return books.find((b) => normalizeUzbekSearch(b.title) === normTitle) ?? null;
+    }
+    return null;
+  }, [books, selectedUserBookId, bookTitle]);
+
+  const quoteAlreadyOnShelf = useMemo(() => {
+    const cleaned = stripOuterQuotes(quote).replace(/\s+/g, ' ').toLowerCase();
+    if (!cleaned || !resolvedShelfBook) return false;
+    return resolvedShelfBook.quotes.some(
+      (q) => stripOuterQuotes(q).replace(/\s+/g, ' ').toLowerCase() === cleaned
+    );
+  }, [quote, resolvedShelfBook]);
+
+  const resolveTargetUserBookId = useCallback(
+    async (rawTitle: string, rawAuthor: string): Promise<string | null> => {
+      const normTitle = normalizeUzbekSearch(rawTitle);
+      if (selectedUserBookId) {
+        const selected = books.find((b) => b.id === selectedUserBookId);
+        if (selected && (!normTitle || normalizeUzbekSearch(selected.title) === normTitle)) {
+          return selected.id;
+        }
+      }
+      if (normTitle) {
+        const matched = books.find((b) => normalizeUzbekSearch(b.title) === normTitle);
+        if (matched) return matched.id;
+
+        // Book is not on the user's shelf yet — gracefully add it so the quote can be saved
+        try {
+          const created = await addBook({
+            title: rawTitle.trim(),
+            author: rawAuthor.trim() || "Noma'lum muallif",
+            genre: 'Boshqa',
+            status: 'want_to_read',
+            format: 'paper',
+            track: 'main',
+            quarter: 'Q1',
+            reserveCategory: null,
+            totalPages: 250,
+            currentPage: 0,
+            rating: null,
+            notes: '',
+            startedAt: null,
+            completedAt: null,
+            rereadOnPaper: false,
+          });
+          if (created?.id) {
+            setSelectedUserBookId(created.id);
+            return created.id;
+          }
+        } catch {
+          return null;
+        }
+      }
+      return null;
+    },
+    [addBook, books, selectedUserBookId]
+  );
+
+  const syncQuoteToMyQuotes = useCallback(
+    async (opts: {
+      manual: boolean;
+      quoteOverride?: string;
+      titleOverride?: string;
+      authorOverride?: string;
+    }) => {
+      const cleaned = stripOuterQuotes(opts.quoteOverride ?? quote);
+      if (!cleaned) return;
+      if (!opts.manual && !alsoSaveToQuotes) return;
+
+      const targetTitle = (opts.titleOverride ?? bookTitle).trim();
+      const targetAuthor = (opts.authorOverride ?? author).trim();
+
+      if (opts.manual) setSavingQuote(true);
+      try {
+        const userBookId = await resolveTargetUserBookId(targetTitle, targetAuthor);
+        if (!userBookId) {
+          if (opts.manual) {
+            pushToast(t('reels.errQuoteSelectBook'), 'info');
+          }
+          return;
+        }
+        await addQuote(userBookId, cleaned, null, {
+          source: 'reels',
+          silentDuplicate: !opts.manual,
+        });
+      } finally {
+        if (opts.manual) setSavingQuote(false);
+      }
+    },
+    [addQuote, alsoSaveToQuotes, author, bookTitle, pushToast, quote, resolveTargetUserBookId, t]
+  );
+
+  const renderQuoteSyncControls = (checkboxId: string) => (
+    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-line/80 bg-elevated/50 px-3 py-2">
+      <label
+        htmlFor={checkboxId}
+        className="inline-flex items-center gap-2 text-xs font-medium text-primary cursor-pointer select-none"
+      >
+        <input
+          id={checkboxId}
+          type="checkbox"
+          checked={alsoSaveToQuotes}
+          onChange={(e) => setAlsoSaveToQuotes(e.target.checked)}
+          className="h-4 w-4 rounded border-line accent-[#F27B35] cursor-pointer"
+        />
+        <span>{t('reels.alsoSaveQuoteLabel')}</span>
+      </label>
+
+      <button
+        type="button"
+        disabled={savingQuote || !quote.trim()}
+        onClick={() => void syncQuoteToMyQuotes({ manual: true })}
+        className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-45 ${
+          quoteAlreadyOnShelf
+            ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-400'
+            : 'border-[#F27B35]/40 bg-[#F27B35]/15 text-[#F5B73B] hover:border-[#F27B35] hover:bg-[#F27B35]/25'
+        }`}
+      >
+        {savingQuote ? (
+          <>
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            {t('reels.savingQuoteBtn')}
+          </>
+        ) : quoteAlreadyOnShelf ? (
+          <>
+            <BookmarkCheck className="h-3.5 w-3.5" />
+            {t('reels.quoteSavedBadge')}
+          </>
+        ) : (
+          <>
+            <BookmarkPlus className="h-3.5 w-3.5" />
+            {t('reels.saveQuoteBtn')}
+          </>
+        )}
+      </button>
+    </div>
+  );
 
   const applyVideoFile = (file: File | null | undefined) => {
     if (!file) return;
@@ -387,6 +543,14 @@ export const ReelsStudioPage: React.FC = () => {
       setJobs((prev) => [uploadedJob, ...prev.filter((j) => j.id !== uploadedJob.id)]);
       setPublishTarget(null);
       pushToast(t('reels.toastUploaded'), 'success');
+      if (resolvedQuote) {
+        void syncQuoteToMyQuotes({
+          manual: false,
+          quoteOverride: resolvedQuote,
+          titleOverride: bookTitle.trim(),
+          authorOverride: resolvedAuthor,
+        });
+      }
     } catch (err) {
       const msg = err instanceof ApiError ? err.detail : t('admin.errGeneric');
       setFormError(msg);
@@ -478,6 +642,12 @@ export const ReelsStudioPage: React.FC = () => {
       setJobs((prev) => [optimisticJob, ...prev.filter((j) => j.id !== optimisticJob.id)]);
       setPublishTarget(null);
       pushToast(t('reels.toastQueued'), 'info');
+      void syncQuoteToMyQuotes({
+        manual: false,
+        quoteOverride: quote.trim(),
+        titleOverride: bookTitle.trim(),
+        authorOverride: author.trim(),
+      });
     } catch (err) {
       const msg = err instanceof ApiError ? err.detail : t('admin.errGeneric');
       setFormError(msg);
@@ -536,6 +706,15 @@ export const ReelsStudioPage: React.FC = () => {
         pushToast(t('reels.toastPublishedTelegram'), 'success');
       } else {
         pushToast(t('reels.toastPublished'), 'success');
+      }
+      const pubQuote = quote.trim() || workingJob.quote || '';
+      if (pubQuote) {
+        void syncQuoteToMyQuotes({
+          manual: false,
+          quoteOverride: pubQuote,
+          titleOverride: bookTitle.trim() || workingJob.book_title || '',
+          authorOverride: author.trim() || workingJob.author || '',
+        });
       }
     } catch (err) {
       const msg = err instanceof ApiError ? err.detail : t('admin.errGeneric');
@@ -692,7 +871,7 @@ export const ReelsStudioPage: React.FC = () => {
               </label>
               <select
                 id="reels-quick-fill"
-                defaultValue=""
+                value={selectedUserBookId}
                 onChange={(e) => handleQuickFillBook(e.target.value)}
                 className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-[#F27B35] focus:outline-none"
               >
@@ -812,6 +991,7 @@ export const ReelsStudioPage: React.FC = () => {
                   placeholder={t('reels.quotePlaceholder')}
                   className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary placeholder:text-muted/60 focus:border-[#F27B35] focus:outline-none resize-y"
                 />
+                {renderQuoteSyncControls('reels-upload-also-save-quote')}
               </div>
 
               {/* Optional Book Title & Author */}
@@ -1095,6 +1275,7 @@ export const ReelsStudioPage: React.FC = () => {
               className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary placeholder:text-muted/60 focus:border-[#F27B35] focus:outline-none resize-y"
             />
             <p className="mt-1 text-[11px] text-muted">{t('reels.noPageHint')}</p>
+            {renderQuoteSyncControls('reels-generate-also-save-quote')}
           </div>
 
           {/* Book Title & Author */}
@@ -1421,6 +1602,17 @@ export const ReelsStudioPage: React.FC = () => {
                   download={`reel-${activeJob.id.slice(0, 8)}.mp4`}
                   target="_blank"
                   rel="noreferrer"
+                  onClick={() => {
+                    const dlQuote = quote.trim() || activeJob.quote || '';
+                    if (dlQuote) {
+                      void syncQuoteToMyQuotes({
+                        manual: false,
+                        quoteOverride: dlQuote,
+                        titleOverride: bookTitle.trim() || activeJob.book_title || '',
+                        authorOverride: author.trim() || activeJob.author || '',
+                      });
+                    }
+                  }}
                   className="sm:col-span-2 inline-flex items-center justify-center gap-2 rounded-xl border border-line bg-elevated px-4 py-2.5 text-xs font-semibold text-primary transition hover:border-[#F5B73B] hover:text-[#F5B73B]"
                 >
                   <Download className="h-4 w-4" />

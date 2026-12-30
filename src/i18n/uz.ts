@@ -733,6 +733,13 @@ export const uz = {
   'aiChat.assistantLabel': 'AI Suhbatdosh',
   'aiChat.retryBtn': 'Qayta urinish',
   'aiChat.busyError': "AI serveri hozir biroz band. Iltimos, bir necha soniyadan so'ng qayta urinib ko'ring.",
+  'reels.alsoSaveQuoteLabel': '"Iqtiboslarim"ga ham saqlash',
+  'reels.saveQuoteBtn': 'Iqtibosga saqlash',
+  'reels.savingQuoteBtn': 'Saqlanmoqda...',
+  'reels.quoteSavedBadge': 'Saqlangan',
+  'reels.toastQuoteSaved': "Iqtibos 'Iqtiboslarim' bo'limiga saqlandi",
+  'reels.toastQuoteAlreadySaved': "Bu iqtibos allaqachon 'Iqtiboslarim'da mavjud",
+  'reels.errQuoteSelectBook': "Iqtibosni saqlash uchun avval kitobni tanlang yoki kitob nomini kiriting.",
 } as const;
 
 export type TranslationKey = keyof typeof uz;

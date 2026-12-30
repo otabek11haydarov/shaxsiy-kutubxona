@@ -50,6 +50,7 @@ class BookQuoteRead(BaseModel):
     content: str
     page_number: int | None = None
     created_at: datetime
+    already_exists: bool = False
 
 
 class UserBookCatalogBrief(BaseModel):

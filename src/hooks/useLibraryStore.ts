@@ -95,7 +95,12 @@ interface LibraryContextValue {
   moveToPlan: (bookId: string, quarter: Quarter) => Promise<void>;
   reorderPlanBook: (bookId: string, direction: 'up' | 'down') => Promise<void>;
   changeBookQuarter: (bookId: string, quarter: Quarter) => Promise<void>;
-  addQuote: (bookId: string, quote: string) => Promise<void>;
+  addQuote: (
+    bookId: string,
+    quote: string,
+    pageNumber?: number | null,
+    options?: { source?: 'drawer' | 'reels'; silentDuplicate?: boolean }
+  ) => Promise<{ saved: boolean; alreadyExists: boolean }>;
   removeQuote: (bookId: string, quoteIndex: number) => Promise<void>;
   toggleRereadOnPaper: (bookId: string) => Promise<void>;
   exportBackupJson: () => void;
@@ -1215,33 +1220,58 @@ export const LibraryProvider: React.FC<{ children: React.ReactNode }> = ({ child
   );
 
   const addQuote = useCallback(
-    async (bookId: string, quote: string) => {
+    async (
+      bookId: string,
+      quote: string,
+      pageNumber?: number | null,
+      options?: { source?: 'drawer' | 'reels'; silentDuplicate?: boolean }
+    ): Promise<{ saved: boolean; alreadyExists: boolean }> => {
       const cleaned = quote.trim();
-      if (!cleaned) return;
+      if (!cleaned) return { saved: false, alreadyExists: false };
 
       try {
-        const created = await addShelfBookQuote(bookId, cleaned);
+        const created = await addShelfBookQuote(bookId, cleaned, pageNumber);
+        const isDuplicate = Boolean(created.already_exists);
+        const normCreated = created.content.trim().replace(/\s+/g, ' ').toLowerCase();
+
         setBooks((prev) =>
-          prev.map((b) =>
-            b.id === bookId
-              ? {
-                  ...b,
-                  quotes: [...b.quotes, created.content],
-                  quoteItems: [
-                    ...(b.quoteItems ?? []),
-                    { id: created.id, content: created.content, pageNumber: created.page_number },
-                  ],
-                }
-              : b
-          )
+          prev.map((b) => {
+            if (b.id !== bookId) return b;
+            const hasById = (b.quoteItems ?? []).some((q) => q.id === created.id);
+            const hasByText = b.quotes.some(
+              (q) => q.trim().replace(/\s+/g, ' ').toLowerCase() === normCreated
+            );
+            if (hasById || hasByText) {
+              return b;
+            }
+            return {
+              ...b,
+              quotes: [...b.quotes, created.content],
+              quoteItems: [
+                ...(b.quoteItems ?? []),
+                { id: created.id, content: created.content, pageNumber: created.page_number },
+              ],
+            };
+          })
         );
-        pushToast(t('toast.quoteAdded'), 'success');
+
+        if (!isDuplicate) {
+          broadcastChange();
+          pushToast(
+            options?.source === 'reels' ? t('reels.toastQuoteSaved') : t('toast.quoteAdded'),
+            'success'
+          );
+        } else if (!options?.silentDuplicate) {
+          pushToast(t('reels.toastQuoteAlreadySaved'), 'info');
+        }
+        return { saved: !isDuplicate, alreadyExists: isDuplicate };
       } catch (err) {
         const msg = err instanceof ApiError ? err.detail : t('toast.quoteAddError');
         pushToast(msg, 'error');
+        return { saved: false, alreadyExists: false };
       }
     },
-    [pushToast, t]
+    [broadcastChange, pushToast, t]
   );
 
   const removeQuote = useCallback(

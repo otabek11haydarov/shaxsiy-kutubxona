@@ -759,4 +759,11 @@ export const en: Record<TranslationKey, string> = {
   'aiChat.assistantLabel': 'AI Companion',
   'aiChat.retryBtn': 'Retry',
   'aiChat.busyError': 'AI server is temporarily busy. Please try again in a few seconds.',
+  'reels.alsoSaveQuoteLabel': 'Also save to My Quotes',
+  'reels.saveQuoteBtn': 'Save to Quotes',
+  'reels.savingQuoteBtn': 'Saving...',
+  'reels.quoteSavedBadge': 'Saved',
+  'reels.toastQuoteSaved': 'Quote saved to My Quotes',
+  'reels.toastQuoteAlreadySaved': 'This quote is already saved in My Quotes',
+  'reels.errQuoteSelectBook': 'Please select a book or enter a book title first to save the quote.',
 };

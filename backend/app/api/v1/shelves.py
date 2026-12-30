@@ -661,6 +661,17 @@ async def log_pages(
     )
 
 
+_QUOTE_APOSTROPHE_RE = re.compile(r"[‘’ʼ`´ʻ]")
+
+
+def _normalize_quote_for_dedup(raw: str) -> str:
+    s = _QUOTE_APOSTROPHE_RE.sub("'", (raw or "").strip())
+    for left, right in (("«", "»"), ("“", "”"), ('"', '"'), ("'", "'")):
+        if len(s) >= 2 and s.startswith(left) and s.endswith(right):
+            s = s[1:-1].strip()
+    return " ".join(s.split()).casefold()
+
+
 @router.post(
     "/{user_book_id}/quotes",
     response_model=BookQuoteRead,
@@ -669,6 +680,7 @@ async def log_pages(
 async def add_quote(
     user_book_id: uuid.UUID,
     payload: BookQuoteCreateRequest,
+    response: Response,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> BookQuoteRead:
@@ -693,6 +705,26 @@ async def add_quote(
             detail="Iqtibos matni bo'sh bo'lishi mumkin emas.",
         )
 
+    target_norm = _normalize_quote_for_dedup(cleaned)
+    existing_quotes = (
+        await db.execute(
+            select(BookQuote)
+            .where(BookQuote.user_book_id == user_book_id)
+            .order_by(asc(BookQuote.created_at))
+        )
+    ).scalars().all()
+    for existing in existing_quotes:
+        if _normalize_quote_for_dedup(existing.content) == target_norm:
+            response.status_code = status.HTTP_200_OK
+            return BookQuoteRead(
+                id=existing.id,
+                user_book_id=existing.user_book_id,
+                content=existing.content,
+                page_number=existing.page_number,
+                created_at=existing.created_at,
+                already_exists=True,
+            )
+
     quote = BookQuote(
         user_book_id=user_book_id,
         content=cleaned,
@@ -701,7 +733,15 @@ async def add_quote(
     db.add(quote)
     await db.commit()
     await db.refresh(quote)
-    return BookQuoteRead.model_validate(quote)
+    response.status_code = status.HTTP_201_CREATED
+    return BookQuoteRead(
+        id=quote.id,
+        user_book_id=quote.user_book_id,
+        content=quote.content,
+        page_number=quote.page_number,
+        created_at=quote.created_at,
+        already_exists=False,
+    )
 
 
 @quotes_router.delete("/{quote_id}", status_code=status.HTTP_204_NO_CONTENT)

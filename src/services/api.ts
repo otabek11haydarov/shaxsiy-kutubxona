@@ -313,6 +313,7 @@ export interface ApiBookQuote {
   content: string;
   page_number: number | null;
   created_at: string;
+  already_exists?: boolean;
 }
 
 export interface ApiUserBookCatalogBrief {
