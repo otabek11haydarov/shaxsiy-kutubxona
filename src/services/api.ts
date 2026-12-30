@@ -1403,3 +1403,202 @@ export async function applyAiReadingPlan(
   }
   return (await res.json()) as AiPlanApplyResult;
 }
+
+// =========================================================================
+// Stage 5: Context-Aware, Spoiler-Safe AI Book Chat ("AI Suhbat")
+// =========================================================================
+
+export interface AiChatQuota {
+  daily_limit: number;
+  used_today: number;
+  remaining_today: number;
+  is_unlimited: boolean;
+}
+
+export interface AiChatBookBrief {
+  id: string;
+  title: string;
+  author: string;
+  cover_url: string | null;
+  shelf_status: string | null;
+  current_page: number | null;
+  total_pages: number | null;
+}
+
+export interface AiChatSessionItem {
+  id: string;
+  book_id: string | null;
+  title: string;
+  language: string;
+  book: AiChatBookBrief | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AiChatMessageItem {
+  id: string;
+  session_id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  model_used: string | null;
+  created_at: string;
+}
+
+export async function fetchAiChatQuota(): Promise<AiChatQuota> {
+  const res = await apiFetch('/ai/chat/quota', { method: 'GET' });
+  if (!res.ok) {
+    throw new ApiError(
+      res.status,
+      await extractErrorDetail(res, 'AI suhbat kvotasini yuklab bo‘lmadi.')
+    );
+  }
+  return (await res.json()) as AiChatQuota;
+}
+
+export async function fetchAiChatSessions(bookId?: string | null): Promise<AiChatSessionItem[]> {
+  const qs = bookId ? `?book_id=${encodeURIComponent(bookId)}` : '';
+  const res = await apiFetch(`/ai/chat/sessions${qs}`, { method: 'GET' });
+  if (!res.ok) {
+    throw new ApiError(
+      res.status,
+      await extractErrorDetail(res, 'AI suhbatlar ro‘yxatini yuklab bo‘lmadi.')
+    );
+  }
+  return (await res.json()) as AiChatSessionItem[];
+}
+
+export async function createAiChatSession(payload: {
+  book_id?: string | null;
+  title?: string;
+  language: 'uz' | 'en';
+}): Promise<AiChatSessionItem> {
+  const res = await apiFetch('/ai/chat/sessions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new ApiError(
+      res.status,
+      await extractErrorDetail(res, 'Yangi AI suhbat yaratib bo‘lmadi.')
+    );
+  }
+  return (await res.json()) as AiChatSessionItem;
+}
+
+export async function fetchAiChatMessages(sessionId: string): Promise<AiChatMessageItem[]> {
+  const res = await apiFetch(`/ai/chat/sessions/${sessionId}/messages`, { method: 'GET' });
+  if (!res.ok) {
+    throw new ApiError(
+      res.status,
+      await extractErrorDetail(res, 'Suhbat xabarlarini yuklab bo‘lmadi.')
+    );
+  }
+  return (await res.json()) as AiChatMessageItem[];
+}
+
+export async function deleteAiChatSession(sessionId: string): Promise<void> {
+  const res = await apiFetch(`/ai/chat/sessions/${sessionId}`, { method: 'DELETE' });
+  if (!res.ok && res.status !== 204) {
+    throw new ApiError(
+      res.status,
+      await extractErrorDetail(res, 'Suhbatni o‘chirib bo‘lmadi.')
+    );
+  }
+}
+
+export interface AiChatStreamHandlers {
+  onDelta: (text: string) => void;
+  onDone: (event: {
+    message_id: string;
+    model_used: string;
+    remaining_today: number;
+  }) => void;
+  onError?: (detail: string) => void;
+}
+
+export async function streamAiChatMessage(
+  sessionId: string,
+  payload: { content: string; language: 'uz' | 'en' },
+  handlers: AiChatStreamHandlers,
+  signal?: AbortSignal
+): Promise<void> {
+  const res = await fetch(`${API_BASE_URL}/ai/chat/sessions/${sessionId}/messages`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+    },
+    body: JSON.stringify(payload),
+    signal,
+  });
+
+  if (res.status === 401 && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(AUTH_UNAUTHORIZED_EVENT));
+  }
+
+  if (!res.ok) {
+    throw new ApiError(
+      res.status,
+      await extractErrorDetail(res, 'AI javobini yuklab bo‘lmadi.')
+    );
+  }
+
+  const processLine = (rawLine: string) => {
+    const trimmed = rawLine.trim();
+    if (!trimmed.startsWith('data:')) return;
+    const jsonPart = trimmed.slice(5).trim();
+    if (!jsonPart) return;
+    try {
+      const parsed = JSON.parse(jsonPart) as
+        | { type: 'delta'; text?: string }
+        | { type: 'done'; message_id?: string; model_used?: string; remaining_today?: number }
+        | { type: 'error'; detail?: string };
+      if (parsed.type === 'delta' && typeof parsed.text === 'string') {
+        handlers.onDelta(parsed.text);
+      } else if (parsed.type === 'done') {
+        handlers.onDone({
+          message_id: parsed.message_id || '',
+          model_used: parsed.model_used || '',
+          remaining_today:
+            typeof parsed.remaining_today === 'number' ? parsed.remaining_today : 0,
+        });
+      } else if (parsed.type === 'error') {
+        handlers.onError?.(parsed.detail || 'AI xatoligi yuz berdi.');
+      }
+    } catch {
+      // Ignore malformed SSE chunk
+    }
+  };
+
+  if (!res.body) {
+    const fullText = await res.text();
+    for (const line of fullText.split('\n')) {
+      processLine(line);
+    }
+    return;
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+    for (const line of lines) {
+      processLine(line);
+    }
+  }
+
+  buffer += decoder.decode();
+  if (buffer.trim()) {
+    for (const line of buffer.split('\n')) {
+      processLine(line);
+    }
+  }
+}

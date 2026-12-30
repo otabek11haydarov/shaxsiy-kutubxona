@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Clapperboard,
   Download,
+  MessageSquare,
   Shield,
   Sparkles,
   Upload,
@@ -98,6 +99,12 @@ export const Layout: React.FC<LayoutProps> = ({
       label: t('nav.aiPlanner'),
       shortLabel: 'AI',
       icon: Sparkles,
+    },
+    {
+      id: 'ai_chat',
+      label: t('nav.aiChat'),
+      shortLabel: t('nav.aiChatShort'),
+      icon: MessageSquare,
     },
     {
       id: 'completed',

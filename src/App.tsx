@@ -17,6 +17,7 @@ import { LogPagesModal } from './components/LogPagesModal';
 import { BookDetailDrawer } from './components/BookDetailDrawer';
 import { LoginPage } from './pages/LoginPage';
 import { AdminPage } from './pages/AdminPage';
+import { AiChatPage } from './pages/AiChatPage';
 import { AiPlannerPage } from './pages/AiPlannerPage';
 import { ReelsStudioPage } from './pages/ReelsStudioPage';
 import { ReadingShelf } from './pages/ReadingShelf';
@@ -58,6 +59,7 @@ const AppShell: React.FC = () => {
     return 'dashboard';
   });
   const [selectedBookId, setSelectedBookId] = useState<string | null>(null);
+  const [chatTarget, setChatTarget] = useState<{ bookId: string | null; seq: number } | null>(null);
 
   // Sync /admin/reels URL route and enforce super_admin-only guard
   useEffect(() => {
@@ -182,6 +184,7 @@ const AppShell: React.FC = () => {
         </div>
       ) : showOnboarding &&
         activeView !== 'ai_planner' &&
+        activeView !== 'ai_chat' &&
         activeView !== 'admin' &&
         activeView !== 'reels' ? (
         <section
@@ -279,6 +282,13 @@ const AppShell: React.FC = () => {
 
           {activeView === 'ai_planner' && <AiPlannerPage onNavigate={setActiveView} />}
 
+          {activeView === 'ai_chat' && (
+            <AiChatPage
+              initialBookId={chatTarget?.bookId ?? null}
+              launchSeq={chatTarget?.seq ?? 0}
+            />
+          )}
+
           {activeView === 'admin' && isAdminRole(user.role) && <AdminPage />}
 
           {activeView === 'reels' && isSuperAdminRole(user.role) && <ReelsStudioPage />}
@@ -330,6 +340,11 @@ const AppShell: React.FC = () => {
         onOpenComplete={(book) => {
           setSelectedBookId(null);
           handleOpenComplete(book);
+        }}
+        onDiscussWithAi={(book) => {
+          setSelectedBookId(null);
+          setChatTarget({ bookId: book.bookId ?? null, seq: Date.now() });
+          setActiveView('ai_chat');
         }}
       />
     </Layout>

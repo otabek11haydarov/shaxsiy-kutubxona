@@ -4,6 +4,7 @@ import {
   Calendar,
   CheckCircle2,
   Edit3,
+  MessageSquare,
   MessageSquareQuote,
   Play,
   Plus,
@@ -36,6 +37,7 @@ interface BookDetailDrawerProps {
   onToggleReread: (bookId: string) => void;
   onStartReading: (bookId: string) => void;
   onOpenComplete: (book: Book) => void;
+  onDiscussWithAi?: (book: Book) => void;
 }
 
 export const BookDetailDrawer: React.FC<BookDetailDrawerProps> = ({
@@ -50,6 +52,7 @@ export const BookDetailDrawer: React.FC<BookDetailDrawerProps> = ({
   onToggleReread,
   onStartReading,
   onOpenComplete,
+  onDiscussWithAi,
 }) => {
   const { lang, t } = useI18n();
   const [notesDraft, setNotesDraft] = useState('');
@@ -217,6 +220,16 @@ export const BookDetailDrawer: React.FC<BookDetailDrawerProps> = ({
               <RotateCcw className="h-3.5 w-3.5" />
               {book.rereadOnPaper ? t('drawer.rereadCheckboxTitle') : t('reserve.cat.paper_reread')}
             </button>
+            {book.bookId && onDiscussWithAi && (
+              <button
+                type="button"
+                onClick={() => onDiscussWithAi(book)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-accent/40 bg-accent/15 px-3.5 py-2 text-xs font-semibold text-accent transition hover:border-accent hover:bg-accent/25"
+              >
+                <MessageSquare className="h-3.5 w-3.5" />
+                {t('drawer.discussWithAiBtn')}
+              </button>
+            )}
           </div>
 
           {/* Interactive Rating */}

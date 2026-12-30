@@ -2,12 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import json
-import random
 import time
 from typing import Any
 
 from google import genai
-from google.genai import types
 
 from app.core.config import get_settings
 from app.schemas.ai_plan import (
@@ -15,21 +13,27 @@ from app.schemas.ai_plan import (
     AiGeneratedPlan,
     AiPlanGenerateRequest,
 )
+from app.services.gemini_client import (
+    DEFAULT_GEMINI_MODEL,
+    DEPRECATED_MODEL_REMAP as _DEPRECATED_MODEL_REMAP,
+    FALLBACK_GEMINI_MODELS as _FALLBACK_GEMINI_MODELS,
+    AiServiceUnavailableError,
+    AiUpstreamOverloadedError,
+    generate_structured_sync,
+    is_transient_or_unavailable_error as _is_transient_or_unavailable_error,
+    scrub_api_key as _scrub_key,
+)
 
-
-class AiServiceUnavailableError(RuntimeError):
-    """Raised when GEMINI_API_KEY is missing or unconfigured."""
-
-
-class AiUpstreamOverloadedError(RuntimeError):
-    """Raised when all fallback Gemini models are temporarily overloaded (503/504/429)."""
-
-
-def _scrub_key(message: str, api_key: str) -> str:
-    cleaned = (api_key or "").strip()
-    if cleaned:
-        return message.replace(cleaned, "[REDACTED_GEMINI_KEY]")
-    return message
+__all__ = [
+    "AiServiceUnavailableError",
+    "AiUpstreamOverloadedError",
+    "_DEPRECATED_MODEL_REMAP",
+    "_FALLBACK_GEMINI_MODELS",
+    "_call_gemini_sync",
+    "_is_transient_or_unavailable_error",
+    "_scrub_key",
+    "generate_reading_plan",
+]
 
 
 def _build_prompts(
@@ -105,39 +109,6 @@ def _build_prompts(
     return system_instruction, user_prompt
 
 
-_DEPRECATED_MODEL_REMAP: dict[str, str] = {
-    "gemini-2.5-flash": "gemini-3.5-flash-lite",
-    "models/gemini-2.5-flash": "gemini-3.5-flash-lite",
-}
-
-_FALLBACK_GEMINI_MODELS: tuple[str, ...] = (
-    "gemini-3.5-flash-lite",
-    "gemini-3.1-flash-lite",
-    "gemini-3.5-flash",
-)
-
-
-def _is_transient_or_unavailable_error(err_lower: str) -> bool:
-    return any(
-        tok in err_lower
-        for tok in (
-            "503",
-            "unavailable",
-            "high demand",
-            "overloaded",
-            "504",
-            "deadline",
-            "timeout",
-            "timed out",
-            "429",
-            "resource_exhausted",
-            "404",
-            "not_found",
-            "no longer available",
-        )
-    )
-
-
 def _call_gemini_sync(
     *,
     api_key: str,
@@ -145,66 +116,16 @@ def _call_gemini_sync(
     system_instruction: str,
     user_prompt: str,
 ) -> tuple[AiGeneratedPlan, str]:
-    client = genai.Client(
+    return generate_structured_sync(
         api_key=api_key,
-        http_options=types.HttpOptions(timeout=30000),
+        model_name=model_name,
+        system_instruction=system_instruction,
+        user_prompt=user_prompt,
+        response_schema=AiGeneratedPlan,
+        temperature=0.4,
+        client_cls=genai.Client,
+        sleep_fn=time.sleep,
     )
-    primary = _DEPRECATED_MODEL_REMAP.get(model_name.strip(), model_name.strip())
-    candidates = list(dict.fromkeys([primary, *_FALLBACK_GEMINI_MODELS]))
-    last_exc: Exception | None = None
-    saw_transient_overload = False
-
-    for attempt_pass in range(2):
-        for idx, candidate in enumerate(candidates):
-            try:
-                config_kwargs: dict[str, Any] = {
-                    "system_instruction": system_instruction,
-                    "response_mime_type": "application/json",
-                    "response_schema": AiGeneratedPlan,
-                    "temperature": 0.4,
-                }
-                if "flash-lite" not in candidate:
-                    config_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
-
-                response = client.models.generate_content(
-                    model=candidate,
-                    contents=user_prompt,
-                    config=types.GenerateContentConfig(**config_kwargs),
-                )
-                raw_text = (getattr(response, "text", None) or "").strip()
-                if raw_text:
-                    return AiGeneratedPlan.model_validate_json(raw_text), candidate
-
-                parsed = getattr(response, "parsed", None)
-                if parsed is not None:
-                    return AiGeneratedPlan.model_validate(parsed), candidate
-
-                raise ValueError("Gemini bo'sh javob qaytardi.")
-            except Exception as exc:
-                err_lower = str(exc).lower()
-                last_exc = exc
-                if _is_transient_or_unavailable_error(err_lower):
-                    if any(
-                        tok in err_lower
-                        for tok in ("503", "unavailable", "high demand", "overloaded", "504", "429", "deadline", "timeout")
-                    ):
-                        saw_transient_overload = True
-                    has_more = not (attempt_pass == 1 and idx == len(candidates) - 1)
-                    if has_more:
-                        time.sleep(0.35 + random.uniform(0.0, 0.25))
-                        continue
-                else:
-                    raise
-
-        if attempt_pass == 0:
-            time.sleep(1.2 + random.uniform(0.0, 0.4))
-
-    if saw_transient_overload:
-        raise AiUpstreamOverloadedError(
-            "Google AI servers are currently experiencing temporary high demand."
-        ) from last_exc
-    assert last_exc is not None
-    raise last_exc
 
 
 async def generate_reading_plan(
@@ -218,8 +139,7 @@ async def generate_reading_plan(
 ) -> tuple[AiGeneratedPlan, str]:
     """
     Call Google Gemini (`gemini-3.5-flash-lite` with fast fallback to `gemini-3.1-flash-lite`
-    and `gemini-3.5-flash`) via `google-genai` SDK inside a worker thread with retries and
-    strict Pydantic validation.
+    and `gemini-3.5-flash`) via the shared `gemini_client` fallback router.
     """
     settings = get_settings()
     if not settings.has_gemini_config:
@@ -232,7 +152,7 @@ async def generate_reading_plan(
 
     api_key = settings.gemini_api_key.strip()
     model_name = (
-        (settings.gemini_model or "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+        (settings.gemini_model or DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
     )
     system_instruction, user_prompt = _build_prompts(
         request=request,
@@ -258,7 +178,6 @@ async def generate_reading_plan(
     except Exception as exc:
         raise RuntimeError(_scrub_key(str(exc), api_key)) from exc
 
-    # Ensure yearly_page_budget strictly reflects daily_page_goal * 330 if model drifted
     expected_budget = request.daily_page_goal * 330
     if plan.yearly_page_budget <= 0:
         plan = plan.model_copy(update={"yearly_page_budget": expected_budget})

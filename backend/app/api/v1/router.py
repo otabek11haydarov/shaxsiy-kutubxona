@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1 import (
     admin,
+    ai_chat,
     ai_planner,
     analytics,
     auth,
@@ -26,6 +27,7 @@ api_router.include_router(shelves.router)
 api_router.include_router(shelves.quotes_router)
 api_router.include_router(analytics.router)
 api_router.include_router(ai_planner.router)
+api_router.include_router(ai_chat.router)
 api_router.include_router(admin.router)
 api_router.include_router(reels.router)
 api_router.include_router(books.router)

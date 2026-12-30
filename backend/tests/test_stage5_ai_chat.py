@@ -1,0 +1,385 @@
+from __future__ import annotations
+
+import json
+import uuid
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import httpx
+import pytest
+from sqlalchemy import delete, or_, select
+
+from app.core.config import get_settings
+from app.core.database import dispose_engine, get_session_factory
+from app.main import app
+from app.models.ai_chat import AiChatMessage, AiChatSession, ChatMessageRole
+from app.models.catalog import Book
+from app.models.observability import AdminAuditLog, ErrorLog, RequestLog, UserSession
+from app.models.user_shelf import BookQuote, ShelfStatus, User, UserBook
+from app.services.ai_chat import build_chat_system_prompt
+from app.services.gemini_client import stream_chat_with_fallback
+
+
+@pytest.fixture(autouse=True)
+async def cleanup_stage5_ai_chat_tests(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "pytest-google-client.apps.googleusercontent.com")
+    monkeypatch.setenv("ALLOW_ONLY_GMAIL", "true")
+    monkeypatch.setenv("COOKIE_SECURE", "false")
+    monkeypatch.setenv("AI_CHAT_DAILY_LIMIT_PER_USER", "2")
+    get_settings.cache_clear()
+    await dispose_engine()
+
+    created_subs: list[str] = []
+
+    try:
+        yield {"subs": created_subs}
+    finally:
+        sf = get_session_factory()
+        async with sf() as db:
+            user_filter = or_(
+                User.google_sub.in_(created_subs) if created_subs else False,
+                User.email.ilike("pytest.%@gmail.com"),
+                User.google_sub.ilike("pytest-%"),
+            )
+            user_ids = list((await db.execute(select(User.id).where(user_filter))).scalars().all())
+            if user_ids:
+                session_ids = list(
+                    (
+                        await db.execute(
+                            select(AiChatSession.id).where(AiChatSession.user_id.in_(user_ids))
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                if session_ids:
+                    await db.execute(
+                        delete(AiChatMessage).where(AiChatMessage.session_id.in_(session_ids))
+                    )
+                    await db.execute(
+                        delete(AiChatSession).where(AiChatSession.id.in_(session_ids))
+                    )
+                await db.execute(delete(UserBook).where(UserBook.user_id.in_(user_ids)))
+                await db.execute(
+                    delete(AdminAuditLog).where(AdminAuditLog.admin_user_id.in_(user_ids))
+                )
+                await db.execute(delete(RequestLog).where(RequestLog.user_id.in_(user_ids)))
+                await db.execute(delete(ErrorLog).where(ErrorLog.user_id.in_(user_ids)))
+                await db.execute(delete(UserSession).where(UserSession.user_id.in_(user_ids)))
+                await db.execute(delete(Book).where(Book.created_by_user_id.in_(user_ids)))
+            await db.execute(delete(User).where(user_filter))
+            await db.commit()
+        await dispose_engine()
+        get_settings.cache_clear()
+
+
+def _make_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test",
+    )
+
+
+async def _login_google(
+    client: httpx.AsyncClient,
+    *,
+    sub: str,
+    email: str,
+    name: str,
+) -> httpx.Response:
+    with patch("app.core.security.id_token.verify_oauth2_token") as mock_verify:
+        mock_verify.return_value = {
+            "sub": sub,
+            "email": email,
+            "email_verified": True,
+            "name": name,
+        }
+        return await client.post("/api/v1/auth/google", json={"credential": f"tok-{sub}"})
+
+
+def _parse_sse_events(raw_text: str) -> list[dict]:
+    events: list[dict] = []
+    for line in raw_text.splitlines():
+        line = line.strip()
+        if line.startswith("data:"):
+            payload = line[5:].strip()
+            if payload:
+                events.append(json.loads(payload))
+    return events
+
+
+def test_build_chat_system_prompt_spoiler_free_vs_completed_vs_general():
+    fake_user = SimpleNamespace(full_name="Otabek Haydarov", daily_page_goal=20)
+    fake_book = SimpleNamespace(
+        title="O'tkan kunlar",
+        difficulty=SimpleNamespace(value="medium"),
+        default_pages=220,
+        book_authors=[SimpleNamespace(author=SimpleNamespace(name="Abdulla Qodiriy"))],
+        book_genres=[
+            SimpleNamespace(
+                genre=SimpleNamespace(
+                    slug="ozbek-adabiyoti",
+                    name_uz="O'zbek adabiyoti",
+                    name_en="Uzbek Literature",
+                )
+            )
+        ],
+    )
+    reading_ub = SimpleNamespace(
+        status=ShelfStatus.reading,
+        current_page=80,
+        total_pages=220,
+        rating=None,
+        notes="Otabekning Marg'ilonga safari juda ta'sirli.",
+    )
+    quotes = [SimpleNamespace(content="O'tmishini bilmagan xalq kelajagini qura olmaydi.", page_number=42)]
+
+    # 1. Reading book -> strict spoiler-free protection
+    prompt_reading = build_chat_system_prompt(
+        user=fake_user,  # type: ignore[arg-type]
+        book=fake_book,  # type: ignore[arg-type]
+        user_book=reading_ub,  # type: ignore[arg-type]
+        quotes=quotes,  # type: ignore[arg-type]
+        library_summary=None,
+        language="uz",
+    )
+    assert "page 80 of 220 (36%)" in prompt_reading
+    assert "NEVER reveal plot twists, endings" in prompt_reading
+    assert "Otabekning Marg'ilonga safari" in prompt_reading
+    assert "O'tmishini bilmagan xalq" in prompt_reading
+
+    # 2. Completed book -> full analytical mode allowed
+    completed_ub = SimpleNamespace(
+        status=ShelfStatus.completed,
+        current_page=220,
+        total_pages=220,
+        rating=5,
+        notes="Buyuk roman.",
+    )
+    prompt_completed = build_chat_system_prompt(
+        user=fake_user,  # type: ignore[arg-type]
+        book=fake_book,  # type: ignore[arg-type]
+        user_book=completed_ub,  # type: ignore[arg-type]
+        quotes=[],
+        library_summary=None,
+        language="en",
+    )
+    assert "FULL ANALYTICAL MODE" in prompt_completed
+    assert "NEVER reveal plot twists" not in prompt_completed
+
+    # 3. General library chat
+    prompt_general = build_chat_system_prompt(
+        user=fake_user,  # type: ignore[arg-type]
+        book=None,
+        user_book=None,
+        quotes=[],
+        library_summary={
+            "reading": [
+                {
+                    "title": "Tarixi Muhammadiy",
+                    "author": "Alixonto'ra Sog'uniy",
+                    "current_page": 120,
+                    "total_pages": 666,
+                    "notes": "",
+                }
+            ],
+            "completed": [
+                {
+                    "title": "1984",
+                    "author": "George Orwell",
+                    "genre": "Ilmiy-fantastika",
+                    "rating": 5,
+                    "notes": "Kuchli antiutopiya.",
+                }
+            ],
+            "want_to_read": [],
+            "quotes": [],
+        },
+        language="uz",
+    )
+    assert "GENERAL PERSONAL LIBRARY CHAT" in prompt_general
+    assert "Tarixi Muhammadiy" in prompt_general
+    assert "1984" in prompt_general
+
+
+async def test_stream_chat_with_fallback_recovers_from_503_mid_startup():
+    called_models: list[str] = []
+
+    class FakeChunk:
+        def __init__(self, text: str) -> None:
+            self.text = text
+
+    class FakeModels:
+        def generate_content_stream(self, *, model, contents, config):
+            called_models.append(model)
+            if model == "gemini-3.5-flash-lite":
+                raise RuntimeError("503 UNAVAILABLE: high demand")
+            return iter([FakeChunk("Salom, "), FakeChunk("**Otabek**!")])
+
+    class FakeClient:
+        def __init__(self, **_kwargs):
+            self.models = FakeModels()
+
+    deltas: list[str] = []
+    used_model = ""
+    async for kind, payload in stream_chat_with_fallback(
+        api_key="dummy-key",
+        model_name="gemini-2.5-flash",  # remaps to gemini-3.5-flash-lite first
+        system_instruction="sys",
+        contents=[],
+        client_cls=FakeClient,
+        sleep_fn=lambda _s: None,
+    ):
+        if kind == "delta":
+            deltas.append(payload)
+        elif kind == "done":
+            used_model = payload
+
+    assert called_models == ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+    assert "".join(deltas) == "Salom, **Otabek**!"
+    assert used_model == "gemini-3.1-flash-lite"
+
+
+async def test_ai_chat_crud_isolation_sse_streaming_and_rate_limit(
+    monkeypatch: pytest.MonkeyPatch,
+    cleanup_stage5_ai_chat_tests,
+):
+    sub_a = f"pytest-chata-{uuid.uuid4().hex[:10]}"
+    email_a = f"pytest.chata.{uuid.uuid4().hex[:8]}@gmail.com"
+    sub_b = f"pytest-chatb-{uuid.uuid4().hex[:10]}"
+    email_b = f"pytest.chatb.{uuid.uuid4().hex[:8]}@gmail.com"
+    sub_adm = f"pytest-chatadm-{uuid.uuid4().hex[:10]}"
+    email_adm = f"pytest.chatadm.{uuid.uuid4().hex[:8]}@gmail.com"
+    cleanup_stage5_ai_chat_tests["subs"].extend([sub_a, sub_b, sub_adm])
+
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaSyPytestDummyChatKey123456789012345")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    monkeypatch.setenv("AI_CHAT_DAILY_LIMIT_PER_USER", "2")
+    monkeypatch.setenv("ADMIN_EMAILS", f"nlidernomerr1@gmail.com,{email_adm}")
+    get_settings.cache_clear()
+
+    async def fake_stream(**_kwargs):
+        yield ("delta", "Spoylersiz xulosa: ")
+        yield ("delta", "**80-betgacha** voqealar.")
+        yield ("done", "gemini-3.5-flash-lite")
+
+    async with _make_client() as client_a, _make_client() as client_b:
+        assert (await _login_google(client_a, sub=sub_a, email=email_a, name="Chat User A")).status_code == 200
+        assert (await _login_google(client_b, sub=sub_b, email=email_b, name="Chat User B")).status_code == 200
+
+        # Find a real catalog book and add to User A's shelf as reading (80/220)
+        search_res = await client_a.get(
+            "/api/v1/books/search",
+            params={"q": "O'tkan kunlar", "include_external": "false"},
+        )
+        assert search_res.status_code == 200
+        book_id = search_res.json()["local_matches"][0]["id"]
+
+        shelf_res = await client_a.post(
+            "/api/v1/shelves",
+            json={
+                "book_id": book_id,
+                "status": "reading",
+                "format": "paper",
+                "total_pages": 220,
+                "current_page": 80,
+            },
+        )
+        assert shelf_res.status_code == 201
+
+        # Create book-scoped session for User A (default title -> book title)
+        create_res = await client_a.post(
+            "/api/v1/ai/chat/sessions",
+            json={"book_id": book_id, "language": "uz"},
+        )
+        assert create_res.status_code == 201
+        sess_data = create_res.json()
+        session_id = sess_data["id"]
+        assert sess_data["book_id"] == book_id
+        assert sess_data["book"]["shelf_status"] == "reading"
+        assert sess_data["book"]["current_page"] == 80
+        assert sess_data["book"]["total_pages"] == 220
+
+        # Filter sessions by book_id
+        list_res = await client_a.get("/api/v1/ai/chat/sessions", params={"book_id": book_id})
+        assert list_res.status_code == 200
+        assert len(list_res.json()) == 1
+
+        # Cross-user isolation: User B gets 404 on GET messages, POST message, DELETE session
+        assert (await client_b.get(f"/api/v1/ai/chat/sessions/{session_id}/messages")).status_code == 404
+        assert (
+            await client_b.post(
+                f"/api/v1/ai/chat/sessions/{session_id}/messages",
+                json={"content": "Hack attempt", "language": "uz"},
+            )
+        ).status_code == 404
+        assert (await client_b.delete(f"/api/v1/ai/chat/sessions/{session_id}")).status_code == 404
+
+        # Stream 2 messages for User A (limit=2), verify SSE headers, events, and persistence
+        with patch("app.api.v1.ai_chat.stream_chat_with_fallback", side_effect=fake_stream):
+            sse_res1 = await client_a.post(
+                f"/api/v1/ai/chat/sessions/{session_id}/messages",
+                json={"content": "Hozirgi betimgacha qisqa xulosa", "language": "uz"},
+            )
+            assert sse_res1.status_code == 200
+            assert "text/event-stream" in sse_res1.headers.get("content-type", "")
+            assert sse_res1.headers.get("x-accel-buffering") == "no"
+            events1 = _parse_sse_events(sse_res1.text)
+            deltas1 = [e["text"] for e in events1 if e.get("type") == "delta"]
+            done1 = [e for e in events1 if e.get("type") == "done"]
+            assert "".join(deltas1) == "Spoylersiz xulosa: **80-betgacha** voqealar."
+            assert len(done1) == 1
+            assert done1[0]["model_used"] == "gemini-3.5-flash-lite"
+            assert done1[0]["remaining_today"] == 1
+
+            # 2nd message succeeds (remaining=0)
+            sse_res2 = await client_a.post(
+                f"/api/v1/ai/chat/sessions/{session_id}/messages",
+                json={"content": "Asosiy g'oya va ramzlar", "language": "uz"},
+            )
+            assert sse_res2.status_code == 200
+            done2 = [e for e in _parse_sse_events(sse_res2.text) if e.get("type") == "done"]
+            assert done2[0]["remaining_today"] == 0
+
+            # 3rd message hits 429 Too Many Requests for regular user
+            rate_res = await client_a.post(
+                f"/api/v1/ai/chat/sessions/{session_id}/messages",
+                json={"content": "Uchinchi savol", "language": "uz"},
+            )
+            assert rate_res.status_code == 429
+
+        # Verify persisted messages in GET /messages
+        msgs_res = await client_a.get(f"/api/v1/ai/chat/sessions/{session_id}/messages")
+        assert msgs_res.status_code == 200
+        msgs = msgs_res.json()
+        assert len(msgs) == 4  # 2 user + 2 assistant
+        assert [m["role"] for m in msgs] == ["user", "assistant", "user", "assistant"]
+        assert msgs[1]["content"] == "Spoylersiz xulosa: **80-betgacha** voqealar."
+        assert msgs[1]["model_used"] == "gemini-3.5-flash-lite"
+
+        # Delete session
+        del_res = await client_a.delete(f"/api/v1/ai/chat/sessions/{session_id}")
+        assert del_res.status_code == 204
+        assert (await client_a.get(f"/api/v1/ai/chat/sessions/{session_id}/messages")).status_code == 404
+
+    # Admin user has unlimited daily messages (3rd message still returns 200 SSE)
+    async with _make_client() as admin_client:
+        assert (
+            await _login_google(admin_client, sub=sub_adm, email=email_adm, name="Chat Admin")
+        ).status_code == 200
+        adm_sess = await admin_client.post(
+            "/api/v1/ai/chat/sessions",
+            json={"book_id": None, "language": "en"},
+        )
+        assert adm_sess.status_code == 201
+        adm_sid = adm_sess.json()["id"]
+
+        with patch("app.api.v1.ai_chat.stream_chat_with_fallback", side_effect=fake_stream):
+            for idx in range(3):
+                r = await admin_client.post(
+                    f"/api/v1/ai/chat/sessions/{adm_sid}/messages",
+                    json={"content": f"Admin question {idx}", "language": "en"},
+                )
+                assert r.status_code == 200
+                done_evts = [e for e in _parse_sse_events(r.text) if e.get("type") == "done"]
+                assert len(done_evts) == 1

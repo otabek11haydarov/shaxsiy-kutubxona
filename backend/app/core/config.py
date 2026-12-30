@@ -77,6 +77,9 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.5-flash-lite"
     ai_daily_limit_per_user: int = 3
 
+    # Stage 5: Context-Aware, Spoiler-Safe AI Book Chat
+    ai_chat_daily_limit_per_user: int = 30
+
     @property
     def async_database_url(self) -> str:
         return normalize_async_database_url(self.database_url)

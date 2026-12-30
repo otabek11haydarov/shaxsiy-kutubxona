@@ -1,3 +1,4 @@
+from app.models.ai_chat import AiChatMessage, AiChatSession, ChatMessageRole
 from app.models.ai_plan import AiReadingPlan
 from app.models.catalog import (
     Author,
@@ -27,6 +28,8 @@ from app.models.user_shelf import (
 
 __all__ = [
     "AdminAuditLog",
+    "AiChatMessage",
+    "AiChatSession",
     "AiReadingPlan",
     "Author",
     "AuthorRole",
@@ -36,6 +39,7 @@ __all__ = [
     "BookFormat",
     "BookGenre",
     "BookQuote",
+    "ChatMessageRole",
     "CoverSource",
     "ErrorLog",
     "Genre",

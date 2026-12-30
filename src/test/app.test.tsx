@@ -1283,4 +1283,125 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
       excluded_titles: ['Farengeyt 451'],
     });
   });
+
+  it('12. AI Suhbat (Stage 5): BookDetailDrawer -> AI bilan muhokama, spoyler himoyasi va SSE streaming ishlaydi', async () => {
+    const user = userEvent.setup({ delay: null });
+    const readingBook = makeApiUserBook({
+      id: 'ub-chat-1',
+      book_id: 'book-chat-1',
+      status: 'reading',
+      total_pages: 220,
+      current_page: 80,
+      book: {
+        id: 'book-chat-1',
+        title: "O'tkan kunlar",
+        authors: [{ id: 'a-q', name: 'Abdulla Qodiriy', role: 'author' }],
+        genres: [{ slug: 'ozbek-adabiyoti', name_uz: "O'zbek adabiyoti", name_en: 'Uzbek Literature', is_primary: true }],
+        default_pages: 220,
+        difficulty: 'medium',
+        cover_url: null,
+        verification_status: 'verified',
+      },
+    });
+
+    const createdSession = {
+      id: 'chat-sess-1',
+      book_id: 'book-chat-1',
+      title: "O'tkan kunlar",
+      language: 'uz',
+      book: {
+        id: 'book-chat-1',
+        title: "O'tkan kunlar",
+        author: 'Abdulla Qodiriy',
+        cover_url: null,
+        shelf_status: 'reading',
+        current_page: 80,
+        total_pages: 220,
+      },
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+
+    let createdForBookId: string | null = null;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method || 'GET').toUpperCase();
+      if (url.includes('/bootstrap')) {
+        return jsonResponse({
+          user: MOCK_USER,
+          shelves: [readingBook],
+          logs: [],
+          summary: makeAnalyticsSummary(),
+        });
+      }
+      if (url.includes('/ai/chat/quota') && method === 'GET') {
+        return jsonResponse({
+          daily_limit: 30,
+          used_today: 0,
+          remaining_today: 30,
+          is_unlimited: false,
+        });
+      }
+      if (url.includes('/ai/chat/sessions') && method === 'GET' && !url.includes('/messages')) {
+        return jsonResponse(createdForBookId ? [createdSession] : []);
+      }
+      if (url.endsWith('/ai/chat/sessions') && method === 'POST') {
+        const body = JSON.parse(String(init?.body || '{}')) as { book_id?: string | null };
+        createdForBookId = body.book_id ?? null;
+        return jsonResponse(createdSession, 201);
+      }
+      if (url.endsWith('/ai/chat/sessions/chat-sess-1/messages') && method === 'GET') {
+        return jsonResponse([]);
+      }
+      if (url.endsWith('/ai/chat/sessions/chat-sess-1/messages') && method === 'POST') {
+        const encoder = new TextEncoder();
+        const stream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(
+              encoder.encode('data: {"type":"delta","text":"**80-betgacha** spoylersiz tahlil: "}\n\n')
+            );
+            controller.enqueue(
+              encoder.encode('data: {"type":"delta","text":"Otabek obrazi chuqur ochiladi."}\n\n')
+            );
+            controller.enqueue(
+              encoder.encode(
+                'data: {"type":"done","message_id":"msg-ai-1","model_used":"gemini-3.5-flash-lite","remaining_today":29}\n\n'
+              )
+            );
+            controller.close();
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/event-stream',
+            'X-Accel-Buffering': 'no',
+          },
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    renderWithOAuth();
+    expect(await screen.findByText('Otabek Haydarov')).toBeInTheDocument();
+
+    // Open BookDetailDrawer by clicking book title on Dashboard
+    await user.click(await screen.findByRole('heading', { level: 3, name: /O'tkan kunlar/i }));
+    const discussBtn = await screen.findByRole('button', { name: /AI bilan muhokama/i });
+    await user.click(discussBtn);
+
+    // Verify AiChatPage opens pre-scoped to book-chat-1 with spoiler protection badge
+    expect(await screen.findByText(/Spoyler himoyasi yoqilgan \(80\/220 bet\)/i)).toBeInTheDocument();
+    expect(createdForBookId).toBe('book-chat-1');
+
+    // Click quick-start prompt chip to stream SSE response
+    await user.click(screen.getByRole('button', { name: /Hozirgi betimgacha qisqa xulosa/i }));
+    expect(await screen.findByText(/Otabek obrazi chuqur ochiladi\./i)).toBeInTheDocument();
+    expect(screen.getByText(/Bugun qolgan: 29\/30/i)).toBeInTheDocument();
+
+    // Switch UZ -> EN and verify localized spoiler badge
+    await user.click(screen.getByRole('button', { name: /^EN$/i }));
+    expect(await screen.findByText(/Spoiler protection active \(80\/220 p\.\)/i)).toBeInTheDocument();
+  });
 });

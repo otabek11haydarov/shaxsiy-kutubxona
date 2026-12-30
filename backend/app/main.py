@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.api.v1 import reels
 from app.api.v1.router import api_router
@@ -18,6 +19,32 @@ async def lifespan(_app: FastAPI):
     await reels.fail_stale_reel_jobs()
     yield
     await dispose_engine()
+
+
+class SseBypassGZipMiddleware:
+    """Applies GZipMiddleware to normal responses while bypassing SSE streams so chunks flush immediately."""
+
+    def __init__(self, app: ASGIApp, minimum_size: int = 500) -> None:
+        self.raw_app = app
+        self.gzip_app = GZipMiddleware(app, minimum_size=minimum_size)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            path = str(scope.get("path", ""))
+            method = str(scope.get("method", "GET")).upper()
+            accept = b""
+            for raw_k, raw_v in scope.get("headers") or []:
+                if raw_k.lower() == b"accept":
+                    accept = raw_v.lower()
+                    break
+            if b"text/event-stream" in accept or (
+                method == "POST"
+                and "/ai/chat/sessions/" in path
+                and path.endswith("/messages")
+            ):
+                await self.raw_app(scope, receive, send)
+                return
+        await self.gzip_app(scope, receive, send)
 
 
 def create_app() -> FastAPI:
@@ -35,7 +62,7 @@ def create_app() -> FastAPI:
     # Middleware execution order (last added = outermost):
     # CORSMiddleware (outermost) -> GZipMiddleware -> ObservabilityMiddleware -> Routes
     app.add_middleware(ObservabilityMiddleware)
-    app.add_middleware(GZipMiddleware, minimum_size=500)
+    app.add_middleware(SseBypassGZipMiddleware, minimum_size=500)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
