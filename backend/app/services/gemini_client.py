@@ -103,14 +103,16 @@ def generate_structured_sync(
     response_schema: type[TModel],
     temperature: float = 0.4,
     timeout_ms: int = 30000,
-    client_cls: Any = genai.Client,
-    sleep_fn: Callable[[float], None] = time.sleep,
+    client_cls: Any | None = None,
+    sleep_fn: Callable[[float], None] | None = None,
 ) -> tuple[TModel, str]:
     """
     Synchronously call Gemini with strict Pydantic `response_schema`, 30s per-attempt HTTP timeout,
     and 2-pass jittered backoff fallback across `FALLBACK_GEMINI_MODELS`.
     """
-    client = client_cls(
+    active_client_cls = client_cls or genai.Client
+    active_sleep_fn = sleep_fn or time.sleep
+    client = active_client_cls(
         api_key=api_key,
         http_options=types.HttpOptions(timeout=timeout_ms),
     )
@@ -151,13 +153,13 @@ def generate_structured_sync(
                         saw_transient_overload = True
                     has_more = not (attempt_pass == 1 and idx == len(candidates) - 1)
                     if has_more:
-                        sleep_fn(0.35 + random.uniform(0.0, 0.25))
+                        active_sleep_fn(0.35 + random.uniform(0.0, 0.25))
                         continue
                 else:
                     raise
 
         if attempt_pass == 0:
-            sleep_fn(1.2 + random.uniform(0.0, 0.4))
+            active_sleep_fn(1.2 + random.uniform(0.0, 0.4))
 
     if saw_transient_overload:
         raise AiUpstreamOverloadedError(
@@ -175,28 +177,29 @@ async def stream_chat_with_fallback(
     contents: list[types.Content],
     temperature: float = 0.55,
     timeout_ms: int = 30000,
-    client_cls: Any = genai.Client,
-    sleep_fn: Callable[[float], None] = time.sleep,
+    client_cls: Any | None = None,
+    sleep_fn: Callable[[float], None] | None = None,
 ) -> AsyncGenerator[tuple[str, str], None]:
     """
     Stream Gemini chat tokens asynchronously without blocking the FastAPI event loop.
     Yields:
       - ("delta", chunk_text) as soon as each non-empty text chunk arrives
+      - ("reset", failed_model) if a model fails mid-stream before switching to fallback
       - ("done", model_used) when the stream finishes cleanly
-    If a candidate model fails mid-startup (before yielding any chunk) with 503/504/429/404,
-    automatically retries on the next fallback model before raising an error.
     """
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
     stop_event = threading.Event()
     candidates = resolve_candidate_models(model_name)
+    active_client_cls = client_cls or genai.Client
+    active_sleep_fn = sleep_fn or time.sleep
 
     def _enqueue(kind: str, payload: Any) -> None:
         if not loop.is_closed():
             loop.call_soon_threadsafe(queue.put_nowait, (kind, payload))
 
     def _worker() -> None:
-        client = client_cls(
+        client = active_client_cls(
             api_key=api_key,
             http_options=types.HttpOptions(timeout=timeout_ms),
         )
@@ -235,27 +238,32 @@ async def stream_chat_with_fallback(
                 except Exception as exc:
                     err_lower = str(exc).lower()
                     last_exc = exc
-                    if not emitted_any and is_transient_or_unavailable_error(err_lower):
+                    if is_transient_or_unavailable_error(err_lower):
                         if is_overload_error(err_lower):
                             saw_transient_overload = True
                         has_more = not (attempt_pass == 1 and idx == len(candidates) - 1)
                         if has_more and not stop_event.is_set():
-                            sleep_fn(0.35 + random.uniform(0.0, 0.25))
+                            if emitted_any:
+                                _enqueue("reset", candidate)
+                            backoff = (1.0 if attempt_pass == 0 else 2.0) + random.uniform(
+                                0.0, 0.25
+                            )
+                            active_sleep_fn(backoff)
                             continue
                     else:
                         _enqueue("error", RuntimeError(scrub_api_key(str(exc), api_key)))
                         return
 
             if attempt_pass == 0 and not stop_event.is_set():
-                sleep_fn(1.2 + random.uniform(0.0, 0.4))
+                active_sleep_fn(2.0 + random.uniform(0.0, 0.3))
 
         if saw_transient_overload:
-            _enqueue(
-                "error",
-                AiUpstreamOverloadedError(
-                    "Google AI servers are currently experiencing temporary high demand."
-                ),
+            overloaded = AiUpstreamOverloadedError(
+                "Google AI servers are currently experiencing temporary high demand."
             )
+            if last_exc is not None:
+                overloaded.__cause__ = RuntimeError(scrub_api_key(str(last_exc), api_key))
+            _enqueue("error", overloaded)
         elif last_exc is not None:
             _enqueue("error", RuntimeError(scrub_api_key(str(last_exc), api_key)))
         else:
@@ -269,6 +277,8 @@ async def stream_chat_with_fallback(
             kind, payload = await queue.get()
             if kind == "delta":
                 yield ("delta", str(payload))
+            elif kind == "reset":
+                yield ("reset", str(payload))
             elif kind == "done":
                 yield ("done", str(payload))
                 return

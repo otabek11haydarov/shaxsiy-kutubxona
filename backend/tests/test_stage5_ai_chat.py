@@ -428,3 +428,132 @@ async def test_ai_chat_crud_isolation_sse_streaming_and_rate_limit(
                 assert r.status_code == 200
                 done_evts = [e for e in _parse_sse_events(r.text) if e.get("type") == "done"]
                 assert len(done_evts) == 1
+
+
+async def test_mid_stream_503_emits_reset_falls_back_to_model2_and_all_fail_hides_raw_error_and_protects_quota(
+    monkeypatch: pytest.MonkeyPatch,
+    cleanup_stage5_ai_chat_tests,
+):
+    sub = f"pytest-mid503-{uuid.uuid4().hex[:10]}"
+    email = f"pytest.mid503.{uuid.uuid4().hex[:8]}@gmail.com"
+    cleanup_stage5_ai_chat_tests["subs"].append(sub)
+
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaSyPytestMidStreamKey123456789012345")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    monkeypatch.setenv("AI_CHAT_DAILY_LIMIT_PER_USER", "3")
+    get_settings.cache_clear()
+
+    class FakeChunk:
+        def __init__(self, text: str) -> None:
+            self.text = text
+
+    # Case A: Model 1 yields 2 partial chunks then fails mid-stream with 503; Model 2 completes cleanly
+    called_models_a: list[str] = []
+
+    class MidStreamFailModels:
+        def generate_content_stream(self, *, model, contents, config):
+            called_models_a.append(model)
+            if model == "gemini-3.5-flash-lite":
+                def _partial_then_503():
+                    yield FakeChunk("Yarim ")
+                    yield FakeChunk("kesilgan...")
+                    raise RuntimeError(
+                        "503 UNAVAILABLE. {'error': {'code': 503, 'message': 'This model is currently experiencing high demand.'}}"
+                    )
+                return _partial_then_503()
+            return iter([FakeChunk("Ikkinchi modeldan "), FakeChunk("to'liq javob.")])
+
+    class MidStreamFailClient:
+        def __init__(self, **_kwargs):
+            self.models = MidStreamFailModels()
+
+    # Case B: Every fallback model fails mid-stream with raw 503
+    class AllMidStream503Models:
+        def generate_content_stream(self, *, model, contents, config):
+            def _always_fail():
+                yield FakeChunk("Chala javob ")
+                raise RuntimeError(
+                    "503 UNAVAILABLE. {'error': {'code': 503, 'message': 'High demand on all models'}}"
+                )
+            return _always_fail()
+
+    class AllMidStream503Client:
+        def __init__(self, **_kwargs):
+            self.models = AllMidStream503Models()
+
+    async with _make_client() as client:
+        assert (await _login_google(client, sub=sub, email=email, name="MidStream User")).status_code == 200
+        sess_res = await client.post("/api/v1/ai/chat/sessions", json={"book_id": None, "language": "uz"})
+        assert sess_res.status_code == 201
+        session_id = sess_res.json()["id"]
+
+        # Case A: mid-stream 503 -> reset -> Model 2 succeeds
+        with (
+            patch("app.services.gemini_client.genai.Client", MidStreamFailClient),
+            patch("app.services.gemini_client.time.sleep"),
+        ):
+            res_a = await client.post(
+                f"/api/v1/ai/chat/sessions/{session_id}/messages",
+                json={"content": "Kitob tanlashda yordam ber", "language": "uz"},
+            )
+            assert res_a.status_code == 200
+            events_a = _parse_sse_events(res_a.text)
+            types_a = [e.get("type") for e in events_a]
+            assert "reset" in types_a
+            assert called_models_a == ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+            done_a = [e for e in events_a if e.get("type") == "done"]
+            assert len(done_a) == 1
+            assert done_a[0]["model_used"] == "gemini-3.1-flash-lite"
+
+        # Persisted assistant message must ONLY contain Model 2's clean response (zero truncated prefix)
+        msgs_a = (await client.get(f"/api/v1/ai/chat/sessions/{session_id}/messages")).json()
+        assert len(msgs_a) == 2
+        assert msgs_a[1]["content"] == "Ikkinchi modeldan to'liq javob."
+        assert msgs_a[1]["model_used"] == "gemini-3.1-flash-lite"
+
+        quota_after_a = (await client.get("/api/v1/ai/chat/quota")).json()
+        assert quota_after_a["used_today"] == 1
+
+        # Case B: all models fail mid-stream -> clean localized error, error_logs recorded, quota untouched
+        with (
+            patch("app.services.gemini_client.genai.Client", AllMidStream503Client),
+            patch("app.services.gemini_client.time.sleep"),
+        ):
+            res_b = await client.post(
+                f"/api/v1/ai/chat/sessions/{session_id}/messages",
+                json={"content": "Yana bir savol", "language": "uz"},
+            )
+            assert res_b.status_code == 200
+            events_b = _parse_sse_events(res_b.text)
+            err_events = [e for e in events_b if e.get("type") == "error"]
+            assert len(err_events) == 1
+            detail = err_events[0]["detail"]
+            assert (
+                detail
+                == "AI serveri hozir biroz band. Iltimos, bir necha soniyadan so'ng qayta urinib ko'ring."
+            )
+            assert "{'error'" not in detail
+            assert "503" not in detail
+
+        # No half-truncated assistant message OR orphan user message persisted; quota still 1
+        msgs_b = (await client.get(f"/api/v1/ai/chat/sessions/{session_id}/messages")).json()
+        assert len(msgs_b) == 2
+        quota_after_b = (await client.get("/api/v1/ai/chat/quota")).json()
+        assert quota_after_b["used_today"] == 1
+
+        # Raw technical 503 error WAS logged in error_logs for Admin Panel
+        sf = get_session_factory()
+        async with sf() as check_db:
+            user_id = (await check_db.execute(select(User.id).where(User.google_sub == sub))).scalar_one()
+            err_rows = (
+                await check_db.execute(
+                    select(ErrorLog).where(
+                        ErrorLog.user_id == user_id,
+                        ErrorLog.path == f"/api/v1/ai/chat/sessions/{session_id}/messages",
+                    )
+                )
+            ).scalars().all()
+            assert len(err_rows) >= 1
+            assert err_rows[-1].status_code == 503
+            assert "503" in err_rows[-1].message
+

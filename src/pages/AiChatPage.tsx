@@ -10,6 +10,7 @@ import {
   PanelLeft,
   PanelLeftClose,
   Plus,
+  RotateCcw,
   Send,
   ShieldCheck,
   Sparkles,
@@ -222,6 +223,8 @@ export const AiChatPage: React.FC<AiChatPageProps> = ({
   const [streaming, setStreaming] = useState(false);
   const [streamingText, setStreamingText] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
+  const [lastFailedUserMsgId, setLastFailedUserMsgId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
 
@@ -441,11 +444,13 @@ export const AiChatPage: React.FC<AiChatPageProps> = ({
     }
   };
 
-  const handleSend = async (overrideText?: string) => {
+  const handleSend = async (overrideText?: string, removeMessageId?: string | null) => {
     const content = (overrideText ?? inputText).trim();
     if (!content || streaming) return;
 
     setErrorMsg(null);
+    setLastFailedPrompt(null);
+    setLastFailedUserMsgId(null);
     let sessionId = activeSessionId;
 
     // Auto-create session if user starts typing without an active session
@@ -459,7 +464,7 @@ export const AiChatPage: React.FC<AiChatPageProps> = ({
         setActiveSessionId(created.id);
         sessionId = created.id;
       } catch (err) {
-        const msg = err instanceof ApiError ? err.detail : String(err);
+        const msg = err instanceof ApiError ? err.detail : t('aiChat.busyError');
         setErrorMsg(msg);
         pushToast(msg, 'error');
         return;
@@ -478,7 +483,10 @@ export const AiChatPage: React.FC<AiChatPageProps> = ({
       model_used: null,
       created_at: new Date().toISOString(),
     };
-    setMessages((prev) => [...prev, optimisticUserMsg]);
+    setMessages((prev) => [
+      ...(removeMessageId ? prev.filter((m) => m.id !== removeMessageId) : prev),
+      optimisticUserMsg,
+    ]);
     setStreaming(true);
     setStreamingText('');
 
@@ -486,12 +494,17 @@ export const AiChatPage: React.FC<AiChatPageProps> = ({
     abortRef.current = controller;
     let accumulated = '';
     let completed = false;
+    let streamFailed = false;
 
     try {
       await streamAiChatMessage(
         sessionId,
         { content, language: lang },
         {
+          onReset: () => {
+            accumulated = '';
+            setStreamingText('');
+          },
           onDelta: (delta) => {
             accumulated += delta;
             setStreamingText(accumulated);
@@ -523,14 +536,20 @@ export const AiChatPage: React.FC<AiChatPageProps> = ({
             void fetchAiChatSessions().then((fresh) => setSessions(fresh)).catch(() => {});
           },
           onError: (detail) => {
-            setErrorMsg(detail);
-            pushToast(detail, 'error');
+            streamFailed = true;
+            accumulated = '';
+            setStreamingText('');
+            const cleanDetail = detail && !detail.includes("{'error'") ? detail : t('aiChat.busyError');
+            setErrorMsg(cleanDetail);
+            setLastFailedPrompt(content);
+            setLastFailedUserMsgId(optimisticUserMsg.id);
+            pushToast(cleanDetail, 'error');
           },
         },
         controller.signal
       );
 
-      if (!completed && accumulated.trim()) {
+      if (!completed && !streamFailed && accumulated.trim()) {
         setMessages((prev) => [
           ...prev,
           {
@@ -561,14 +580,25 @@ export const AiChatPage: React.FC<AiChatPageProps> = ({
         }
         setStreamingText('');
       } else {
-        const msg = err instanceof ApiError ? err.detail : String(err);
-        setErrorMsg(msg);
-        pushToast(msg, 'error');
+        streamFailed = true;
+        accumulated = '';
+        setStreamingText('');
+        const rawMsg = err instanceof ApiError ? err.detail : t('aiChat.busyError');
+        const cleanMsg = rawMsg && !rawMsg.includes("{'error'") ? rawMsg : t('aiChat.busyError');
+        setErrorMsg(cleanMsg);
+        setLastFailedPrompt(content);
+        setLastFailedUserMsgId(optimisticUserMsg.id);
+        pushToast(cleanMsg, 'error');
       }
     } finally {
       setStreaming(false);
       abortRef.current = null;
     }
+  };
+
+  const handleRetryLastMessage = () => {
+    if (!lastFailedPrompt || streaming) return;
+    void handleSend(lastFailedPrompt, lastFailedUserMsgId);
   };
 
   const handleStopStreaming = () => {
@@ -951,10 +981,22 @@ export const AiChatPage: React.FC<AiChatPageProps> = ({
           {errorMsg && (
             <div
               role="alert"
-              className="flex items-start gap-2.5 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-red-400"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-red-400"
             >
-              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-              <span className="leading-relaxed">{errorMsg}</span>
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span className="leading-relaxed">{errorMsg}</span>
+              </div>
+              {lastFailedPrompt && !streaming && (
+                <button
+                  type="button"
+                  onClick={handleRetryLastMessage}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-400/40 bg-red-500/15 px-3 py-1.5 text-xs font-semibold text-red-200 transition hover:bg-red-500/25 shrink-0"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  {t('aiChat.retryBtn')}
+                </button>
+              )}
             </div>
           )}
 

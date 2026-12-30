@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import AsyncGenerator, Sequence
 from typing import Any, Literal
 
 from google.genai import types
@@ -8,6 +8,7 @@ from google.genai import types
 from app.models.ai_chat import AiChatMessage, ChatMessageRole
 from app.models.catalog import Book
 from app.models.user_shelf import BookQuote, ShelfStatus, User, UserBook
+from app.services.gemini_client import stream_chat_with_fallback
 
 
 def _extract_book_authors(book: Book) -> str:
@@ -253,3 +254,25 @@ def build_gemini_history_contents(
         )
     )
     return contents
+
+
+async def stream_ai_chat_response(
+    *,
+    api_key: str,
+    model_name: str,
+    system_instruction: str,
+    contents: list[types.Content],
+    temperature: float = 0.55,
+) -> AsyncGenerator[tuple[str, str], None]:
+    """
+    Stream AI chat tokens with full mid-stream fallback across Gemini models.
+    Yields ("delta", text), ("reset", failed_model), and ("done", used_model).
+    """
+    async for event in stream_chat_with_fallback(
+        api_key=api_key,
+        model_name=model_name,
+        system_instruction=system_instruction,
+        contents=contents,
+        temperature=temperature,
+    ):
+        yield event

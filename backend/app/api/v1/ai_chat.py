@@ -1,22 +1,26 @@
 from __future__ import annotations
 
 import json
+import time
+import traceback
 import uuid
 from collections.abc import AsyncGenerator
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import desc, func, select
+from sqlalchemy import delete, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.config import get_settings
 from app.core.database import get_db, get_session_factory
-from app.core.security import get_current_user, is_admin_user
+from app.core.security import extract_client_ip, get_current_user, is_admin_user
+from app.middleware.observability import scrub_sensitive_text
 from app.models.ai_chat import AiChatMessage, AiChatSession, ChatMessageRole
 from app.models.catalog import Book, BookAuthor, BookGenre
+from app.models.observability import ErrorLog
 from app.models.user_shelf import ShelfStatus, User, UserBook
 from app.schemas.ai_chat import (
     AiChatBookBrief,
@@ -97,7 +101,7 @@ async def _compute_chat_quota(db: AsyncSession, current_user: User) -> AiChatQuo
                 .join(AiChatSession, AiChatSession.id == AiChatMessage.session_id)
                 .where(
                     AiChatSession.user_id == current_user.id,
-                    AiChatMessage.role == ChatMessageRole.user,
+                    AiChatMessage.role == ChatMessageRole.assistant,
                     AiChatMessage.created_at >= today_start_utc,
                 )
             )
@@ -360,9 +364,18 @@ async def delete_ai_chat_session(
 async def send_ai_chat_message(
     session_id: uuid.UUID,
     payload: AiChatSendMessageRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> StreamingResponse:
+    start_perf = time.perf_counter()
+    req_id = str(getattr(request.state, "request_id", None) or uuid.uuid4())
+    req_path = str(request.url.path)
+    req_headers = {k.lower(): v for k, v in request.headers.items()}
+    client_host = request.client.host if request.client else None
+    client_ip = extract_client_ip(req_headers, client_host)
+    user_agent = req_headers.get("user-agent")
+    current_user_id = current_user.id
     session = (
         await db.execute(
             select(AiChatSession)
@@ -468,6 +481,8 @@ async def send_ai_chat_message(
         if snippet:
             session.title = snippet
     await db.commit()
+    await db.refresh(user_msg)
+    saved_user_msg_id = user_msg.id
 
     api_key = settings.gemini_api_key.strip()
     model_name = (
@@ -481,6 +496,12 @@ async def send_ai_chat_message(
         else max(0, quota.daily_limit - (quota.used_today + 1))
     )
 
+    friendly_busy_error = (
+        "AI serveri hozir biroz band. Iltimos, bir necha soniyadan so'ng qayta urinib ko'ring."
+        if req_language == "uz"
+        else "AI server is temporarily busy. Please try again in a few seconds."
+    )
+
     async def event_generator() -> AsyncGenerator[str, None]:
         chunks: list[str] = []
         used_model = model_name
@@ -492,7 +513,10 @@ async def send_ai_chat_message(
                 contents=contents,
                 temperature=0.55,
             ):
-                if event_type == "delta":
+                if event_type == "reset":
+                    chunks.clear()
+                    yield 'data: {"type":"reset"}\n\n'
+                elif event_type == "delta":
                     chunks.append(text_or_model)
                     frame = json.dumps(
                         {"type": "delta", "text": text_or_model},
@@ -506,7 +530,7 @@ async def send_ai_chat_message(
             if not full_content:
                 raise RuntimeError("Gemini bo'sh javob qaytardi.")
 
-            # Persist assistant message in a short-lived DB session
+            # Persist assistant message ONLY after full stream completes cleanly
             sf = get_session_factory()
             async with sf() as write_db:
                 assistant_msg = AiChatMessage(
@@ -537,26 +561,50 @@ async def send_ai_chat_message(
                 ensure_ascii=False,
             )
             yield f"data: {done_frame}\n\n"
-        except AiUpstreamOverloadedError:
-            err_detail = (
-                "Google AI serverlarida hozir yuqori yuklama kuzatilmoqda. Iltimos, 10–15 soniyadan so'ng qayta urinib ko'ring."
-                if req_language == "uz"
-                else "Google AI servers are experiencing temporary high demand. Please try again in 10–15 seconds."
-            )
-            err_frame = json.dumps(
-                {"type": "error", "detail": err_detail},
-                ensure_ascii=False,
-            )
-            yield f"data: {err_frame}\n\n"
         except Exception as exc:
-            safe_msg = scrub_api_key(str(exc), api_key)[:300]
-            err_detail = (
-                f"AI javobini yaratishda xatolik yuz berdi: {safe_msg}"
-                if req_language == "uz"
-                else f"Failed to generate AI response: {safe_msg}"
+            raw_cause = f"{exc} | cause: {exc.__cause__}" if exc.__cause__ else str(exc)
+            scrubbed_msg = scrub_sensitive_text(scrub_api_key(raw_cause, api_key), max_len=4000)
+            scrubbed_tb = scrub_sensitive_text(
+                scrub_api_key(traceback.format_exc(), api_key), max_len=8000
             )
+            err_status = 503 if isinstance(exc, AiUpstreamOverloadedError) else 502
+            err_type_name = type(exc.__cause__ or exc).__name__[:120]
+
+            # Roll back unanswered user message (protecting quota & history) and log full error to error_logs
+            try:
+                sf = get_session_factory()
+                async with sf() as err_db:
+                    await err_db.execute(
+                        delete(AiChatMessage).where(AiChatMessage.id == saved_user_msg_id)
+                    )
+                    err_db.add(
+                        ErrorLog(
+                            request_id=req_id[:36],
+                            user_id=current_user_id,
+                            method="POST",
+                            path=req_path[:255],
+                            request_summary={
+                                "session_id": str(target_session_id),
+                                "language": req_language,
+                            },
+                            status_code=err_status,
+                            error_type=err_type_name,
+                            message=scrubbed_msg or f"HTTP {err_status}",
+                            stack_trace=scrubbed_tb or None,
+                            ip_address=client_ip[:45] if client_ip else None,
+                            user_agent=scrub_sensitive_text(user_agent, max_len=500)
+                            if user_agent
+                            else None,
+                            duration_ms=max(0, int((time.perf_counter() - start_perf) * 1000)),
+                            resolved=False,
+                        )
+                    )
+                    await err_db.commit()
+            except Exception:
+                pass
+
             err_frame = json.dumps(
-                {"type": "error", "detail": err_detail},
+                {"type": "error", "detail": friendly_busy_error},
                 ensure_ascii=False,
             )
             yield f"data: {err_frame}\n\n"

@@ -731,6 +731,8 @@ export const uz = {
   'aiChat.loadingMessages': 'Xabarlar yuklanmoqda...',
   'aiChat.userLabel': 'Siz',
   'aiChat.assistantLabel': 'AI Suhbatdosh',
+  'aiChat.retryBtn': 'Qayta urinish',
+  'aiChat.busyError': "AI serveri hozir biroz band. Iltimos, bir necha soniyadan so'ng qayta urinib ko'ring.",
 } as const;
 
 export type TranslationKey = keyof typeof uz;

@@ -757,4 +757,6 @@ export const en: Record<TranslationKey, string> = {
   'aiChat.loadingMessages': 'Loading messages...',
   'aiChat.userLabel': 'You',
   'aiChat.assistantLabel': 'AI Companion',
+  'aiChat.retryBtn': 'Retry',
+  'aiChat.busyError': 'AI server is temporarily busy. Please try again in a few seconds.',
 };

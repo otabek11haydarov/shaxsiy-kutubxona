@@ -1404,4 +1404,109 @@ describe('Shaxsiy Kutubxona Stage 2 — Google OAuth, HttpOnly Cookie va Live Fa
     await user.click(screen.getByRole('button', { name: /^EN$/i }));
     expect(await screen.findByText(/Spoiler protection active \(80\/220 p\.\)/i)).toBeInTheDocument();
   });
+
+  it('13. AI Suhbat: mid-stream reset eski chala matnni tozalaydi, xatolikda Qayta urinish tugmasi ishlaydi', async () => {
+    const user = userEvent.setup({ delay: null });
+    const generalSession = {
+      id: 'chat-sess-retry',
+      book_id: null,
+      title: "Kutubxona bo'yicha suhbat",
+      language: 'uz',
+      book: null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+
+    let postAttempt = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = (init?.method || 'GET').toUpperCase();
+      if (url.includes('/bootstrap')) {
+        return jsonResponse({
+          user: MOCK_USER,
+          shelves: [makeApiUserBook()],
+          logs: [],
+          summary: makeAnalyticsSummary(),
+        });
+      }
+      if (url.includes('/ai/chat/quota') && method === 'GET') {
+        return jsonResponse({
+          daily_limit: 30,
+          used_today: 0,
+          remaining_today: 30,
+          is_unlimited: false,
+        });
+      }
+      if (url.includes('/ai/chat/sessions') && method === 'GET' && !url.includes('/messages')) {
+        return jsonResponse([generalSession]);
+      }
+      if (url.endsWith('/ai/chat/sessions/chat-sess-retry/messages') && method === 'GET') {
+        return jsonResponse([]);
+      }
+      if (url.endsWith('/ai/chat/sessions/chat-sess-retry/messages') && method === 'POST') {
+        postAttempt += 1;
+        const encoder = new TextEncoder();
+        if (postAttempt === 1) {
+          // 1st attempt: partial chunk then error event -> partial text must disappear & Retry button appear
+          const failStream = new ReadableStream({
+            start(controller) {
+              controller.enqueue(encoder.encode('data: {"type":"delta","text":"Chala uzilgan matn..."}\n\n'));
+              controller.enqueue(
+                encoder.encode(
+                  'data: {"type":"error","detail":"AI serveri hozir biroz band. Iltimos, bir necha soniyadan so\'ng qayta urinib ko\'ring."}\n\n'
+                )
+              );
+              controller.close();
+            },
+          });
+          return new Response(failStream, {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream' },
+          });
+        }
+
+        // 2nd attempt (Retry): partial chunk -> reset -> fresh fallback model response
+        const resetStream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(encoder.encode('data: {"type":"delta","text":"Eski chala qism"}\n\n'));
+            controller.enqueue(encoder.encode('data: {"type":"reset"}\n\n'));
+            controller.enqueue(encoder.encode('data: {"type":"delta","text":"Zaxira modeldan toza javob!"}\n\n'));
+            controller.enqueue(
+              encoder.encode(
+                'data: {"type":"done","message_id":"msg-retry-ok","model_used":"gemini-3.1-flash-lite","remaining_today":29}\n\n'
+              )
+            );
+            controller.close();
+          },
+        });
+        return new Response(resetStream, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        });
+      }
+      return jsonResponse({}, 404);
+    });
+
+    renderWithOAuth();
+    expect(await screen.findByText('Otabek Haydarov')).toBeInTheDocument();
+
+    const chatNavBtns = screen.getAllByRole('button', { name: /AI Suhbat/i });
+    await user.click(chatNavBtns[0]);
+
+    // Trigger 1st attempt via quick chip
+    await user.click(await screen.findByRole('button', { name: /Keyingi qaysi kitobni boshlay\?/i }));
+
+    // Friendly error banner & Retry button appear; half-written bubble is NOT present
+    expect(
+      await screen.findByRole('button', { name: /Qayta urinish/i })
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Chala uzilgan matn/i)).not.toBeInTheDocument();
+
+    // Click Retry -> reset clears "Eski chala qism" and shows only fallback response
+    await user.click(screen.getByRole('button', { name: /Qayta urinish/i }));
+    expect(await screen.findByText(/Zaxira modeldan toza javob!/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Eski chala qism/i)).not.toBeInTheDocument();
+    expect(postAttempt).toBe(2);
+  });
 });

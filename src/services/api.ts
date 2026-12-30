@@ -1509,6 +1509,7 @@ export async function deleteAiChatSession(sessionId: string): Promise<void> {
 
 export interface AiChatStreamHandlers {
   onDelta: (text: string) => void;
+  onReset?: () => void;
   onDone: (event: {
     message_id: string;
     model_used: string;
@@ -1553,9 +1554,12 @@ export async function streamAiChatMessage(
     try {
       const parsed = JSON.parse(jsonPart) as
         | { type: 'delta'; text?: string }
+        | { type: 'reset' }
         | { type: 'done'; message_id?: string; model_used?: string; remaining_today?: number }
         | { type: 'error'; detail?: string };
-      if (parsed.type === 'delta' && typeof parsed.text === 'string') {
+      if (parsed.type === 'reset') {
+        handlers.onReset?.();
+      } else if (parsed.type === 'delta' && typeof parsed.text === 'string') {
         handlers.onDelta(parsed.text);
       } else if (parsed.type === 'done') {
         handlers.onDone({
