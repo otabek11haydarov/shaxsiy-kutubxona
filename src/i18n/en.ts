@@ -648,7 +648,7 @@ export const en: Record<TranslationKey, string> = {
   'reels.telegramPreviewLabel': 'Telegram Preview (HTML format)',
 
   // Stage 4: AI Reading Plan Generator
-  'aiPlanner.badge': 'Gemini 2.5 Flash · Personal Strategy',
+  'aiPlanner.badge': 'Gemini Flash AI · Personal Strategy',
   'aiPlanner.title': 'AI Reading Plan',
   'aiPlanner.subtitle': 'Generate a personalized 1-year quarterly (Q1–Q4) and reserve reading plan tailored to your profession, interests, and daily pace.',
   'aiPlanner.quotaRemaining': 'Remaining today: {remaining}/{limit}',

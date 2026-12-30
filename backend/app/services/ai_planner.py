@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import random
+import time
 from typing import Any
 
 from google import genai
@@ -17,6 +19,10 @@ from app.schemas.ai_plan import (
 
 class AiServiceUnavailableError(RuntimeError):
     """Raised when GEMINI_API_KEY is missing or unconfigured."""
+
+
+class AiUpstreamOverloadedError(RuntimeError):
+    """Raised when all fallback Gemini models are temporarily overloaded (503/504/429)."""
 
 
 def _scrub_key(message: str, api_key: str) -> str:
@@ -88,18 +94,48 @@ def _build_prompts(
         "output_language": request.language,
     }
     if verified_catalog:
-        user_payload["platform_verified_catalog_books"] = verified_catalog[:200]
+        user_payload["platform_verified_catalog_books"] = [
+            f"{c['title']} — {c['author']} [{c['genre_slug']}, {c['pages']}p, {c['difficulty']}]"
+            for c in verified_catalog[:80]
+        ]
     user_prompt = (
         "Generate a personalized 1-year quarterly reading plan matching the JSON schema for this reader profile:\n"
-        + json.dumps(user_payload, ensure_ascii=False, indent=2)
+        + json.dumps(user_payload, ensure_ascii=False)
     )
     return system_instruction, user_prompt
 
 
+_DEPRECATED_MODEL_REMAP: dict[str, str] = {
+    "gemini-2.5-flash": "gemini-3.5-flash-lite",
+    "models/gemini-2.5-flash": "gemini-3.5-flash-lite",
+}
+
 _FALLBACK_GEMINI_MODELS: tuple[str, ...] = (
     "gemini-3.5-flash-lite",
+    "gemini-3.1-flash-lite",
     "gemini-3.5-flash",
 )
+
+
+def _is_transient_or_unavailable_error(err_lower: str) -> bool:
+    return any(
+        tok in err_lower
+        for tok in (
+            "503",
+            "unavailable",
+            "high demand",
+            "overloaded",
+            "504",
+            "deadline",
+            "timeout",
+            "timed out",
+            "429",
+            "resource_exhausted",
+            "404",
+            "not_found",
+            "no longer available",
+        )
+    )
 
 
 def _call_gemini_sync(
@@ -109,47 +145,64 @@ def _call_gemini_sync(
     system_instruction: str,
     user_prompt: str,
 ) -> tuple[AiGeneratedPlan, str]:
-    client = genai.Client(api_key=api_key)
-    candidates = list(dict.fromkeys([model_name, *_FALLBACK_GEMINI_MODELS]))
+    client = genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(timeout=30000),
+    )
+    primary = _DEPRECATED_MODEL_REMAP.get(model_name.strip(), model_name.strip())
+    candidates = list(dict.fromkeys([primary, *_FALLBACK_GEMINI_MODELS]))
     last_exc: Exception | None = None
+    saw_transient_overload = False
 
-    for candidate in candidates:
-        try:
-            response = client.models.generate_content(
-                model=candidate,
-                contents=user_prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=system_instruction,
-                    response_mime_type="application/json",
-                    response_schema=AiGeneratedPlan,
-                    temperature=0.4,
-                ),
-            )
-            raw_text = (getattr(response, "text", None) or "").strip()
-            if raw_text:
-                return AiGeneratedPlan.model_validate_json(raw_text), candidate
+    for attempt_pass in range(2):
+        for idx, candidate in enumerate(candidates):
+            try:
+                config_kwargs: dict[str, Any] = {
+                    "system_instruction": system_instruction,
+                    "response_mime_type": "application/json",
+                    "response_schema": AiGeneratedPlan,
+                    "temperature": 0.4,
+                }
+                if "flash-lite" not in candidate:
+                    config_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
 
-            parsed = getattr(response, "parsed", None)
-            if parsed is not None:
-                return AiGeneratedPlan.model_validate(parsed), candidate
+                response = client.models.generate_content(
+                    model=candidate,
+                    contents=user_prompt,
+                    config=types.GenerateContentConfig(**config_kwargs),
+                )
+                raw_text = (getattr(response, "text", None) or "").strip()
+                if raw_text:
+                    return AiGeneratedPlan.model_validate_json(raw_text), candidate
 
-            raise ValueError("Gemini bo'sh javob qaytardi.")
-        except Exception as exc:
-            err_lower = str(exc).lower()
-            is_model_unavailable = (
-                "404" in err_lower
-                or "not_found" in err_lower
-                or "no longer available" in err_lower
-                or "503" in err_lower
-                or "unavailable" in err_lower
-                or "high demand" in err_lower
-                or "overloaded" in err_lower
-            )
-            last_exc = exc
-            if is_model_unavailable and candidate != candidates[-1]:
-                continue
-            raise
+                parsed = getattr(response, "parsed", None)
+                if parsed is not None:
+                    return AiGeneratedPlan.model_validate(parsed), candidate
 
+                raise ValueError("Gemini bo'sh javob qaytardi.")
+            except Exception as exc:
+                err_lower = str(exc).lower()
+                last_exc = exc
+                if _is_transient_or_unavailable_error(err_lower):
+                    if any(
+                        tok in err_lower
+                        for tok in ("503", "unavailable", "high demand", "overloaded", "504", "429", "deadline", "timeout")
+                    ):
+                        saw_transient_overload = True
+                    has_more = not (attempt_pass == 1 and idx == len(candidates) - 1)
+                    if has_more:
+                        time.sleep(0.35 + random.uniform(0.0, 0.25))
+                        continue
+                else:
+                    raise
+
+        if attempt_pass == 0:
+            time.sleep(1.2 + random.uniform(0.0, 0.4))
+
+    if saw_transient_overload:
+        raise AiUpstreamOverloadedError(
+            "Google AI servers are currently experiencing temporary high demand."
+        ) from last_exc
     assert last_exc is not None
     raise last_exc
 
@@ -161,11 +214,12 @@ async def generate_reading_plan(
     existing_reading: list[str],
     available_genre_slugs: list[str],
     verified_catalog: list[dict[str, Any]] | None = None,
-    timeout_seconds: float = 75.0,
+    timeout_seconds: float = 90.0,
 ) -> tuple[AiGeneratedPlan, str]:
     """
-    Call Google Gemini (`gemini-3.5-flash-lite`) via `google-genai` SDK inside a worker thread
-    with a timeout, automatic fallback on deprecated 404 models, and strict Pydantic validation.
+    Call Google Gemini (`gemini-3.5-flash-lite` with fast fallback to `gemini-3.1-flash-lite`
+    and `gemini-3.5-flash`) via `google-genai` SDK inside a worker thread with retries and
+    strict Pydantic validation.
     """
     settings = get_settings()
     if not settings.has_gemini_config:
@@ -199,9 +253,7 @@ async def generate_reading_plan(
             ),
             timeout=timeout_seconds,
         )
-    except asyncio.TimeoutError:
-        raise
-    except AiServiceUnavailableError:
+    except (asyncio.TimeoutError, AiServiceUnavailableError, AiUpstreamOverloadedError):
         raise
     except Exception as exc:
         raise RuntimeError(_scrub_key(str(exc), api_key)) from exc

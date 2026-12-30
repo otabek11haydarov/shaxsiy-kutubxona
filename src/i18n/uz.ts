@@ -622,7 +622,7 @@ export const uz = {
   'reels.telegramPreviewLabel': "Telegram ko'rinishi (HTML format)",
 
   // Stage 4: AI Reading Plan Generator
-  'aiPlanner.badge': 'Gemini 2.5 Flash · Shaxsiy Strategiya',
+  'aiPlanner.badge': 'Gemini Flash AI · Shaxsiy Strategiya',
   'aiPlanner.title': 'AI Mutolaa Rejasi',
   'aiPlanner.subtitle': "Sohangiz, qiziqishlaringiz va kunlik sur'atingizga mos 1 yillik choraklik (Q1–Q4) va zaxira o'qish rejasini yarating.",
   'aiPlanner.quotaRemaining': 'Bugun qolgan urinish: {remaining}/{limit}',

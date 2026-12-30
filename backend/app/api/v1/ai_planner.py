@@ -44,7 +44,11 @@ from app.schemas.ai_plan import (
     AiPlanQuotaResponse,
     AiPlannedBook,
 )
-from app.services.ai_planner import AiServiceUnavailableError, generate_reading_plan
+from app.services.ai_planner import (
+    AiServiceUnavailableError,
+    AiUpstreamOverloadedError,
+    generate_reading_plan,
+)
 from app.services.cover_lookup import lookup_external_books
 from app.services.storage import mirror_external_cover
 
@@ -180,6 +184,16 @@ async def generate_ai_reading_plan_endpoint(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=str(exc),
+        ) from exc
+    except AiUpstreamOverloadedError as exc:
+        detail = (
+            "Google AI serverlarida hozir yuqori yuklama kuzatilmoqda. Urinishingiz sarflanmadi — iltimos, 10–15 soniyadan so'ng qayta urinib ko'ring."
+            if payload.language == "uz"
+            else "Google AI servers are experiencing temporary high demand. Your daily quota was not used — please try again in 10–15 seconds."
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=detail,
         ) from exc
     except asyncio.TimeoutError as exc:
         detail = (

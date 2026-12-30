@@ -176,6 +176,67 @@ def test_google_genai_response_schema_builds_without_validation_error():
         )
 
 
+def test_gemini_503_high_demand_automatically_falls_back_to_next_model():
+    from app.services.ai_planner import AiUpstreamOverloadedError, _call_gemini_sync
+
+    sample = _sample_ai_plan("Fallback Book", "Skip Book")
+    called_models: list[str] = []
+
+    class FakeModels:
+        def generate_content(self, *, model, contents, config):
+            called_models.append(model)
+            if model == "gemini-3.5-flash-lite":
+                raise RuntimeError(
+                    "503 UNAVAILABLE. {'error': {'code': 503, 'message': 'This model is currently experiencing high demand.'}}"
+                )
+
+            class FakeResp:
+                text = sample.model_dump_json()
+                parsed = None
+
+            return FakeResp()
+
+    class FakeClient:
+        def __init__(self, **_kwargs):
+            self.models = FakeModels()
+
+    with (
+        patch("app.services.ai_planner.genai.Client", FakeClient),
+        patch("app.services.ai_planner.time.sleep"),
+    ):
+        plan, used_model = _call_gemini_sync(
+            api_key="dummy",
+            model_name="gemini-2.5-flash",  # deprecated model remaps to gemini-3.5-flash-lite first
+            system_instruction="sys",
+            user_prompt="usr",
+        )
+
+    assert used_model == "gemini-3.1-flash-lite"
+    assert called_models == ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+    assert plan.yearly_page_budget == 6600
+
+    # If every candidate across both passes returns 503, raises clean AiUpstreamOverloadedError
+    class Always503Models:
+        def generate_content(self, *, model, contents, config):
+            raise RuntimeError("503 UNAVAILABLE: high demand")
+
+    class Always503Client:
+        def __init__(self, **_kwargs):
+            self.models = Always503Models()
+
+    with (
+        patch("app.services.ai_planner.genai.Client", Always503Client),
+        patch("app.services.ai_planner.time.sleep"),
+    ):
+        with pytest.raises(AiUpstreamOverloadedError):
+            _call_gemini_sync(
+                api_key="dummy",
+                model_name="gemini-3.5-flash-lite",
+                system_instruction="sys",
+                user_prompt="usr",
+            )
+
+
 async def test_ai_planner_missing_key_returns_503(
     monkeypatch: pytest.MonkeyPatch,
     cleanup_stage4_ai_tests,
