@@ -36,9 +36,15 @@ from app.services.ai_chat import (
 )
 from app.services.gemini_client import (
     DEFAULT_GEMINI_MODEL,
+    AiSafetyBlockedError,
     AiUpstreamOverloadedError,
     scrub_api_key,
     stream_chat_with_fallback,
+)
+from app.services.moderation import (
+    check_message_moderation,
+    get_decency_refusal,
+    resolve_refusal_language,
 )
 
 router = APIRouter(prefix="/ai/chat", tags=["ai-chat"])
@@ -399,6 +405,74 @@ async def send_ai_chat_message(
             detail="Suhbat topilmadi." if payload.language == "uz" else "Chat session not found.",
         )
 
+    quota = await _compute_chat_quota(db, current_user)
+
+    # Layer 1 — Fast pre-LLM profanity/vulgarity moderation check (0ms, zero Gemini API calls)
+    is_clean, mod_reason = check_message_moderation(payload.content)
+    if not is_clean:
+        refusal_lang = resolve_refusal_language(
+            payload.content,
+            ui_language=payload.language,
+            category=mod_reason,
+        )
+        refusal_text = get_decency_refusal(refusal_lang)
+        try:
+            sf = get_session_factory()
+            async with sf() as mod_db:
+                mod_db.add(
+                    ErrorLog(
+                        request_id=req_id[:36],
+                        user_id=current_user_id,
+                        method="POST",
+                        path=req_path[:255],
+                        request_summary={
+                            "session_id": str(session.id),
+                            "language": payload.language,
+                            "moderation_reason": mod_reason,
+                        },
+                        status_code=422,
+                        error_type="moderation_blocked",
+                        message=f"Layer 1 moderation blocked message (category={mod_reason})",
+                        stack_trace=None,
+                        ip_address=client_ip[:45] if client_ip else None,
+                        user_agent=scrub_sensitive_text(user_agent, max_len=500)
+                        if user_agent
+                        else None,
+                        duration_ms=max(0, int((time.perf_counter() - start_perf) * 1000)),
+                        resolved=False,
+                    )
+                )
+                await mod_db.commit()
+        except Exception:
+            pass
+
+        async def moderation_refusal_generator() -> AsyncGenerator[str, None]:
+            delta_frame = json.dumps(
+                {"type": "delta", "text": refusal_text},
+                ensure_ascii=False,
+            )
+            yield f"data: {delta_frame}\n\n"
+            done_frame = json.dumps(
+                {
+                    "type": "done",
+                    "message_id": f"mod-{uuid.uuid4().hex[:12]}",
+                    "model_used": "moderation-guard",
+                    "remaining_today": quota.remaining_today,
+                },
+                ensure_ascii=False,
+            )
+            yield f"data: {done_frame}\n\n"
+
+        return StreamingResponse(
+            moderation_refusal_generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache, no-transform",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
     settings = get_settings()
     if not settings.has_gemini_config:
         msg = (
@@ -408,7 +482,6 @@ async def send_ai_chat_message(
         )
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=msg)
 
-    quota = await _compute_chat_quota(db, current_user)
     if not quota.is_unlimited and quota.used_today >= quota.daily_limit:
         detail = (
             f"Kunlik AI suhbat limiti tugadi ({quota.daily_limit}/{quota.daily_limit}). Ertaga qayta urinib ko'ring."
@@ -490,6 +563,8 @@ async def send_ai_chat_message(
     )
     target_session_id = session.id
     req_language = payload.language
+    raw_user_content = payload.content
+    remaining_before = quota.remaining_today
     remaining_after = (
         quota.daily_limit
         if quota.is_unlimited
@@ -557,6 +632,62 @@ async def send_ai_chat_message(
                     "message_id": saved_msg_id,
                     "model_used": used_model,
                     "remaining_today": remaining_after,
+                },
+                ensure_ascii=False,
+            )
+            yield f"data: {done_frame}\n\n"
+        except AiSafetyBlockedError as exc:
+            # Layer 2 Gemini safety block: roll back user turn, log moderation_blocked, return clean decency refusal
+            try:
+                sf = get_session_factory()
+                async with sf() as mod_db:
+                    await mod_db.execute(
+                        delete(AiChatMessage).where(AiChatMessage.id == saved_user_msg_id)
+                    )
+                    mod_db.add(
+                        ErrorLog(
+                            request_id=req_id[:36],
+                            user_id=current_user_id,
+                            method="POST",
+                            path=req_path[:255],
+                            request_summary={
+                                "session_id": str(target_session_id),
+                                "language": req_language,
+                                "moderation_reason": "gemini_safety_filter",
+                            },
+                            status_code=422,
+                            error_type="moderation_blocked",
+                            message=scrub_sensitive_text(str(exc), max_len=2000),
+                            stack_trace=None,
+                            ip_address=client_ip[:45] if client_ip else None,
+                            user_agent=scrub_sensitive_text(user_agent, max_len=500)
+                            if user_agent
+                            else None,
+                            duration_ms=max(0, int((time.perf_counter() - start_perf) * 1000)),
+                            resolved=False,
+                        )
+                    )
+                    await mod_db.commit()
+            except Exception:
+                pass
+
+            if chunks:
+                chunks.clear()
+                yield 'data: {"type":"reset"}\n\n'
+
+            refusal_lang = resolve_refusal_language(raw_user_content, ui_language=req_language)
+            refusal_text = get_decency_refusal(refusal_lang)
+            delta_frame = json.dumps(
+                {"type": "delta", "text": refusal_text},
+                ensure_ascii=False,
+            )
+            yield f"data: {delta_frame}\n\n"
+            done_frame = json.dumps(
+                {
+                    "type": "done",
+                    "message_id": f"safety-{uuid.uuid4().hex[:12]}",
+                    "model_used": "safety-guard",
+                    "remaining_today": remaining_before,
                 },
                 ensure_ascii=False,
             )

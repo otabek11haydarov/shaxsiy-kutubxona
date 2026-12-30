@@ -22,6 +22,58 @@ class AiUpstreamOverloadedError(RuntimeError):
     """Raised when all fallback Gemini models are temporarily overloaded (503/504/429)."""
 
 
+class AiSafetyBlockedError(RuntimeError):
+    """Raised when Gemini safety filters block the prompt or generated response."""
+
+
+STRICT_SAFETY_SETTINGS: list[types.SafetySetting] = [
+    types.SafetySetting(
+        category=types.HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT,
+        threshold=types.HarmBlockThreshold.BLOCK_LOW_AND_ABOVE,
+    ),
+    types.SafetySetting(
+        category=types.HarmCategory.HARM_CATEGORY_HARASSMENT,
+        threshold=types.HarmBlockThreshold.BLOCK_LOW_AND_ABOVE,
+    ),
+    types.SafetySetting(
+        category=types.HarmCategory.HARM_CATEGORY_HATE_SPEECH,
+        threshold=types.HarmBlockThreshold.BLOCK_LOW_AND_ABOVE,
+    ),
+    types.SafetySetting(
+        category=types.HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT,
+        threshold=types.HarmBlockThreshold.BLOCK_LOW_AND_ABOVE,
+    ),
+]
+
+_SAFETY_FINISH_TOKENS = ("SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "MODEL_ARMOR")
+
+
+def _chunk_triggered_safety_block(chunk: Any) -> bool:
+    prompt_feedback = getattr(chunk, "prompt_feedback", None)
+    if prompt_feedback is not None and getattr(prompt_feedback, "block_reason", None):
+        return True
+    for cand in getattr(chunk, "candidates", None) or []:
+        finish_reason = getattr(cand, "finish_reason", None)
+        if finish_reason is not None:
+            fr_str = str(finish_reason).upper()
+            if any(tok in fr_str for tok in _SAFETY_FINISH_TOKENS):
+                return True
+    return False
+
+
+def _is_safety_block_exception(err_lower: str) -> bool:
+    return any(
+        tok in err_lower
+        for tok in (
+            "prohibited_content",
+            "harm_category",
+            "blocked by safety",
+            "safety filter",
+            "finish_reason.safety",
+        )
+    )
+
+
 DEPRECATED_MODEL_REMAP: dict[str, str] = {
     "gemini-2.5-flash": "gemini-3.5-flash-lite",
     "models/gemini-2.5-flash": "gemini-3.5-flash-lite",
@@ -215,6 +267,7 @@ async def stream_chat_with_fallback(
                     config_kwargs: dict[str, Any] = {
                         "system_instruction": system_instruction,
                         "temperature": temperature,
+                        "safety_settings": STRICT_SAFETY_SETTINGS,
                         **build_thinking_config_kwargs(candidate),
                     }
                     stream = client.models.generate_content_stream(
@@ -224,6 +277,16 @@ async def stream_chat_with_fallback(
                     )
                     for chunk in stream:
                         if stop_event.is_set():
+                            return
+                        if _chunk_triggered_safety_block(chunk):
+                            if emitted_any:
+                                _enqueue("reset", candidate)
+                            _enqueue(
+                                "error",
+                                AiSafetyBlockedError(
+                                    f"Response blocked by Gemini safety filter ({candidate})."
+                                ),
+                            )
                             return
                         text_piece = getattr(chunk, "text", None) or ""
                         if text_piece:
@@ -238,6 +301,16 @@ async def stream_chat_with_fallback(
                 except Exception as exc:
                     err_lower = str(exc).lower()
                     last_exc = exc
+                    if _is_safety_block_exception(err_lower):
+                        if emitted_any:
+                            _enqueue("reset", candidate)
+                        _enqueue(
+                            "error",
+                            AiSafetyBlockedError(
+                                f"Request blocked by Gemini safety filter ({candidate})."
+                            ),
+                        )
+                        return
                     if is_transient_or_unavailable_error(err_lower):
                         if is_overload_error(err_lower):
                             saw_transient_overload = True
