@@ -740,6 +740,22 @@ export const uz = {
   'reels.toastQuoteSaved': "Iqtibos 'Iqtiboslarim' bo'limiga saqlandi",
   'reels.toastQuoteAlreadySaved': "Bu iqtibos allaqachon 'Iqtiboslarim'da mavjud",
   'reels.errQuoteSelectBook': "Iqtibosni saqlash uchun avval kitobni tanlang yoki kitob nomini kiriting.",
+  'reels.autoCommentLabel': 'Birinchi izoh (Auto-Comment)',
+  'reels.autoCommentPlaceholder': 'Masalan: kitob manbasi, suxandon, nashriyot yoki mualliflik eslatmasi (ixtiyoriy)...',
+  'reels.pinTelegramCommentLabel': 'Telegramda pin qilish',
+  'reels.attributionTemplateBtn': 'Manba / Mualliflik shabloni',
+  'reels.igPinManualNote': "Instagram Graph API izohni avtomatik pin qilmaydi — Instagram ilovasida qo'lda pin qiling.",
+  'reels.igCommentBadge': 'IG izoh:',
+  'reels.tgCommentBadge': 'TG izoh:',
+  'reels.addCommentBtn': 'Izoh qo‘shish',
+  'reels.commentModalTitle': 'Nashr qilingan Reelga izoh yuborish',
+  'reels.commentPlatformLabel': 'Platforma',
+  'reels.commentSubmitBtn': 'Izohni yuborish',
+  'reels.commentSubmittingBtn': 'Yuborilmoqda...',
+  'reels.toastCommentPostedIg': "Instagram izohi joylandi (ilovada qo'lda pin qilishingiz mumkin).",
+  'reels.toastCommentPostedTg': 'Telegram izohi muvaffaqiyatli yuborildi!',
+  'reels.toastCommentPostedTgPinned': 'Telegram izohi yuborildi va pin qilindi!',
+  'reels.toastCommentPartialWarn': 'Reel joylandi, lekin izoh yuborishda xatolik: {error}',
 } as const;
 
 export type TranslationKey = keyof typeof uz;

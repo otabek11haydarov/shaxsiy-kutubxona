@@ -1116,6 +1116,9 @@ export interface ReelJobItem {
   ig_media_id: string | null;
   tg_message_id?: string | null;
   tg_published_at?: string | null;
+  comment_text?: string | null;
+  ig_comment_id?: string | null;
+  tg_comment_message_id?: string | null;
   error_message: string | null;
   created_at: string;
   updated_at: string;
@@ -1135,11 +1138,24 @@ export interface ReelUploadResponse {
 export interface ReelPublishResponse {
   status: ReelJobStatus;
   ig_media_id: string;
+  ig_comment_id?: string | null;
+  comment_pinned?: boolean | null;
+  pin_note?: string | null;
+  comment_error?: string | null;
 }
 
 export interface ReelTelegramPublishResponse {
   status: string;
   tg_message_id: string;
+  tg_comment_message_id?: string | null;
+  comment_pinned?: boolean | null;
+  pin_note?: string | null;
+  comment_error?: string | null;
+}
+
+export interface ReelPublishPayload {
+  caption?: string;
+  comment_text?: string;
 }
 
 export interface ReelTelegramPublishPayload {
@@ -1147,6 +1163,22 @@ export interface ReelTelegramPublishPayload {
   quote?: string;
   book_title?: string;
   author?: string;
+  comment_text?: string;
+  pin_telegram_comment?: boolean;
+}
+
+export interface ReelManualCommentPayload {
+  platform: 'instagram' | 'telegram';
+  comment_text: string;
+  pin?: boolean;
+}
+
+export interface ReelManualCommentResponse {
+  platform: 'instagram' | 'telegram';
+  ig_comment_id?: string | null;
+  tg_comment_message_id?: string | null;
+  pinned: boolean;
+  pin_note?: string | null;
 }
 
 async function reelsApiFetch(path: string, options: ApiFetchOptions = {}): Promise<Response> {
@@ -1221,12 +1253,18 @@ export async function fetchReelJob(jobId: string): Promise<ReelJobItem> {
 
 export async function publishReelJob(
   jobId: string,
-  caption?: string
+  payload?: string | ReelPublishPayload
 ): Promise<ReelPublishResponse> {
+  const bodyObj: ReelPublishPayload =
+    typeof payload === 'string'
+      ? { caption: payload }
+      : payload
+        ? payload
+        : {};
   const res = await reelsApiFetch(`/reels/jobs/${jobId}/publish`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(caption !== undefined ? { caption } : {}),
+    body: JSON.stringify(bodyObj),
   });
   if (!res.ok) {
     throw new ApiError(
@@ -1259,6 +1297,24 @@ export async function publishReelTelegramJob(
     );
   }
   return (await res.json()) as ReelTelegramPublishResponse;
+}
+
+export async function postReelComment(
+  jobId: string,
+  payload: ReelManualCommentPayload
+): Promise<ReelManualCommentResponse> {
+  const res = await reelsApiFetch(`/reels/jobs/${jobId}/comment`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new ApiError(
+      res.status,
+      await extractErrorDetail(res, 'Izoh yuborib bo‘lmadi.')
+    );
+  }
+  return (await res.json()) as ReelManualCommentResponse;
 }
 
 // ============================================================================

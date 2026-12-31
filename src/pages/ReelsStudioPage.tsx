@@ -11,7 +11,9 @@ import {
   ImagePlus,
   Instagram,
   Loader2,
+  MessageSquarePlus,
   Music,
+  Pin,
   Play,
   RefreshCw,
   RotateCcw,
@@ -29,6 +31,7 @@ import {
   fetchReelJob,
   fetchReelJobs,
   generateReelJob,
+  postReelComment,
   publishReelJob,
   publishReelTelegramJob,
   uploadReadyReelVideo,
@@ -156,6 +159,17 @@ function buildCaptionTemplate(quote: string, bookTitle: string, author: string):
   return parts.join('\n\n');
 }
 
+function buildAttributionCommentTemplate(bookTitle: string, author: string): string {
+  const title = bookTitle.trim() || 'Kitob nomi';
+  const auth = author.trim() || 'Muallif';
+  return [
+    `📚 Kitob: «${title}» — ${auth}`,
+    '🎙 Suxandon: ',
+    '🏢 Nashriyot / Manba: Mutolaa',
+    '⚖️ Mualliflik huquqi: Barcha huquqlar asl muallif va nashriyotga tegishli.',
+  ].join('\n');
+}
+
 function formatShortTimestamp(iso: string, lang: 'uz' | 'en'): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
@@ -200,8 +214,17 @@ export const ReelsStudioPage: React.FC = () => {
   const [duration, setDuration] = useState<number>(10);
   const [caption, setCaption] = useState('#kitob #mutolaa #shaxsiykutubxona #iqtibos');
   const [captionTouched, setCaptionTouched] = useState(false);
+  const [commentText, setCommentText] = useState('');
+  const [pinTelegramComment, setPinTelegramComment] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  // Manual comment modal for already-published Reels
+  const [commentModalJob, setCommentModalJob] = useState<ReelJobItem | null>(null);
+  const [commentModalPlatform, setCommentModalPlatform] = useState<'instagram' | 'telegram'>('instagram');
+  const [commentModalText, setCommentModalText] = useState('');
+  const [commentModalPin, setCommentModalPin] = useState(true);
+  const [postingManualComment, setPostingManualComment] = useState(false);
 
   // Jobs & Active Preview state
   const [jobs, setJobs] = useState<ReelJobItem[]>([]);
@@ -508,6 +531,9 @@ export const ReelsStudioPage: React.FC = () => {
     if (author.trim()) {
       fd.append('author', author.trim());
     }
+    if (commentText.trim()) {
+      fd.append('comment_text', commentText.trim());
+    }
 
     setSubmitting(true);
     try {
@@ -528,11 +554,14 @@ export const ReelsStudioPage: React.FC = () => {
         author: resolvedAuthor,
         quote: resolvedQuote,
         caption: resolvedCaption,
+        comment_text: commentText.trim() || null,
         status: res.status,
         video_url: res.video_url,
         ig_media_id: null,
         tg_message_id: null,
         tg_published_at: null,
+        ig_comment_id: null,
+        tg_comment_message_id: null,
         error_message: null,
         created_at: nowIso,
         updated_at: nowIso,
@@ -615,6 +644,9 @@ export const ReelsStudioPage: React.FC = () => {
     if (caption.trim()) {
       fd.append('caption', caption.trim());
     }
+    if (commentText.trim()) {
+      fd.append('comment_text', commentText.trim());
+    }
 
     setSubmitting(true);
     try {
@@ -628,11 +660,14 @@ export const ReelsStudioPage: React.FC = () => {
         author: author.trim(),
         quote: quote.trim(),
         caption: caption.trim(),
+        comment_text: commentText.trim() || null,
         status: res.status,
         video_url: null,
         ig_media_id: null,
         tg_message_id: null,
         tg_published_at: null,
+        ig_comment_id: null,
+        tg_comment_message_id: null,
         error_message: null,
         created_at: nowIso,
         updated_at: nowIso,
@@ -661,17 +696,30 @@ export const ReelsStudioPage: React.FC = () => {
     if (!activeJob || !activeJob.video_url || !publishTarget) return;
     setPublishing(true);
     const finalCaption = caption.trim() || activeJob.caption || '';
-    let workingJob: ReelJobItem = { ...activeJob, caption: finalCaption };
+    const finalComment = commentText.trim() || activeJob.comment_text || '';
+    let workingJob: ReelJobItem = {
+      ...activeJob,
+      caption: finalCaption,
+      comment_text: finalComment || null,
+    };
+    const commentWarnings: string[] = [];
 
     try {
       if (publishTarget === 'instagram' || publishTarget === 'both') {
-        const igRes = await publishReelJob(workingJob.id, finalCaption);
+        const igRes = await publishReelJob(workingJob.id, {
+          caption: finalCaption,
+          ...(finalComment ? { comment_text: finalComment } : {}),
+        });
         workingJob = {
           ...workingJob,
           status: igRes.status,
           ig_media_id: igRes.ig_media_id,
+          ig_comment_id: igRes.ig_comment_id ?? workingJob.ig_comment_id ?? null,
           error_message: null,
         };
+        if (igRes.comment_error) {
+          commentWarnings.push(igRes.comment_error);
+        }
         setActiveJob(workingJob);
         setJobs((prev) => prev.map((j) => (j.id === workingJob.id ? workingJob : j)));
       }
@@ -685,6 +733,9 @@ export const ReelsStudioPage: React.FC = () => {
           quote: tgQuote,
           book_title: tgBookTitle,
           author: tgAuthor,
+          ...(finalComment
+            ? { comment_text: finalComment, pin_telegram_comment: pinTelegramComment }
+            : {}),
         });
         workingJob = {
           ...workingJob,
@@ -693,14 +744,24 @@ export const ReelsStudioPage: React.FC = () => {
           author: tgAuthor,
           tg_message_id: tgRes.tg_message_id,
           tg_published_at: new Date().toISOString(),
+          tg_comment_message_id:
+            tgRes.tg_comment_message_id ?? workingJob.tg_comment_message_id ?? null,
           error_message: null,
         };
+        if (tgRes.comment_error) {
+          commentWarnings.push(tgRes.comment_error);
+        }
         setActiveJob(workingJob);
         setJobs((prev) => prev.map((j) => (j.id === workingJob.id ? workingJob : j)));
       }
 
       setPublishTarget(null);
-      if (publishTarget === 'both') {
+      if (commentWarnings.length > 0) {
+        pushToast(
+          t('reels.toastCommentPartialWarn', { error: commentWarnings.join(' | ') }),
+          'info'
+        );
+      } else if (publishTarget === 'both') {
         pushToast(t('reels.toastPublishedBoth'), 'success');
       } else if (publishTarget === 'telegram') {
         pushToast(t('reels.toastPublishedTelegram'), 'success');
@@ -741,7 +802,119 @@ export const ReelsStudioPage: React.FC = () => {
       setCaption(job.caption);
       setCaptionTouched(true);
     }
+    if (job.comment_text) {
+      setCommentText(job.comment_text);
+    }
   };
+
+  const openManualCommentModal = (job: ReelJobItem) => {
+    setCommentModalJob(job);
+    const defaultPlatform: 'instagram' | 'telegram' =
+      job.ig_media_id && !job.ig_comment_id
+        ? 'instagram'
+        : job.tg_message_id && !job.tg_comment_message_id
+          ? 'telegram'
+          : job.ig_media_id
+            ? 'instagram'
+            : 'telegram';
+    setCommentModalPlatform(defaultPlatform);
+    setCommentModalText(
+      job.comment_text || buildAttributionCommentTemplate(job.book_title, job.author)
+    );
+    setCommentModalPin(true);
+  };
+
+  const handleManualCommentSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!commentModalJob || !commentModalText.trim()) return;
+    setPostingManualComment(true);
+    try {
+      const res = await postReelComment(commentModalJob.id, {
+        platform: commentModalPlatform,
+        comment_text: commentModalText.trim(),
+        pin: commentModalPlatform === 'telegram' ? commentModalPin : false,
+      });
+      const updatedJob: ReelJobItem = {
+        ...commentModalJob,
+        comment_text: commentModalText.trim(),
+        ig_comment_id:
+          res.platform === 'instagram'
+            ? (res.ig_comment_id ?? commentModalJob.ig_comment_id ?? null)
+            : (commentModalJob.ig_comment_id ?? null),
+        tg_comment_message_id:
+          res.platform === 'telegram'
+            ? (res.tg_comment_message_id ?? commentModalJob.tg_comment_message_id ?? null)
+            : (commentModalJob.tg_comment_message_id ?? null),
+      };
+      setJobs((prev) => prev.map((j) => (j.id === updatedJob.id ? updatedJob : j)));
+      setActiveJob((prev) => (prev && prev.id === updatedJob.id ? updatedJob : prev));
+      setCommentModalJob(null);
+
+      if (res.platform === 'instagram') {
+        pushToast(t('reels.toastCommentPostedIg'), 'success');
+      } else if (res.pinned) {
+        pushToast(t('reels.toastCommentPostedTgPinned'), 'success');
+      } else {
+        pushToast(t('reels.toastCommentPostedTg'), 'success');
+      }
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.detail : t('admin.errGeneric');
+      pushToast(msg, 'error');
+    } finally {
+      setPostingManualComment(false);
+    }
+  };
+
+  const renderAutoCommentSection = (idPrefix: string) => (
+    <div className="rounded-xl border border-line/80 bg-elevated/40 p-3.5 space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <label
+          htmlFor={`${idPrefix}-auto-comment`}
+          className="text-xs font-semibold uppercase tracking-wide text-muted"
+        >
+          {t('reels.autoCommentLabel')}
+        </label>
+        <button
+          type="button"
+          onClick={() =>
+            setCommentText(buildAttributionCommentTemplate(bookTitle, author))
+          }
+          className="inline-flex items-center gap-1 rounded-lg border border-[#F5B73B]/40 bg-[#F27B35]/10 px-2.5 py-1 text-[11px] font-semibold text-[#F5B73B] transition hover:border-[#F5B73B] hover:bg-[#F27B35]/20"
+        >
+          <Sparkles className="h-3 w-3" />
+          {t('reels.attributionTemplateBtn')}
+        </button>
+      </div>
+
+      <textarea
+        id={`${idPrefix}-auto-comment`}
+        rows={3}
+        maxLength={2200}
+        value={commentText}
+        onChange={(e) => setCommentText(e.target.value)}
+        placeholder={t('reels.autoCommentPlaceholder')}
+        className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-primary placeholder:text-muted/60 focus:border-[#F27B35] focus:outline-none resize-y"
+      />
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <label
+          htmlFor={`${idPrefix}-pin-tg`}
+          className="inline-flex items-center gap-2 text-xs font-medium text-primary cursor-pointer select-none"
+        >
+          <input
+            id={`${idPrefix}-pin-tg`}
+            type="checkbox"
+            checked={pinTelegramComment}
+            onChange={(e) => setPinTelegramComment(e.target.checked)}
+            className="h-4 w-4 rounded border-line accent-[#F27B35] cursor-pointer"
+          />
+          <Pin className="h-3.5 w-3.5 text-sky-400" />
+          <span>{t('reels.pinTelegramCommentLabel')}</span>
+        </label>
+        <span className="text-[11px] text-muted">{t('reels.igPinManualNote')}</span>
+      </div>
+    </div>
+  );
 
   const statusBadgeClass = (st: ReelJobStatus): string => {
     switch (st) {
@@ -1068,6 +1241,8 @@ export const ReelsStudioPage: React.FC = () => {
                   className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-[#F27B35] focus:outline-none resize-y"
                 />
               </div>
+
+              {renderAutoCommentSection('upload')}
 
               {/* Primary Upload CTA */}
               <button
@@ -1405,6 +1580,8 @@ export const ReelsStudioPage: React.FC = () => {
               className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-[#F27B35] focus:outline-none resize-y"
             />
           </div>
+
+          {renderAutoCommentSection('generate')}
 
           {/* Primary Generate CTA */}
           <button
@@ -1779,10 +1956,32 @@ export const ReelsStudioPage: React.FC = () => {
                           {t('reels.tgMessageIdLabel')} {job.tg_message_id}
                         </span>
                       )}
+                      {job.ig_comment_id && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                          <MessageSquarePlus className="h-2.5 w-2.5" />
+                          {t('reels.igCommentBadge')} {job.ig_comment_id}
+                        </span>
+                      )}
+                      {job.tg_comment_message_id && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/30 bg-sky-500/10 px-2 py-0.5 font-mono text-[10px] text-sky-300">
+                          <MessageSquarePlus className="h-2.5 w-2.5" />
+                          {t('reels.tgCommentBadge')} {job.tg_comment_message_id}
+                        </span>
+                      )}
                     </div>
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
+                    {(job.ig_media_id || job.tg_message_id) && (
+                      <button
+                        type="button"
+                        onClick={() => openManualCommentModal(job)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#F5B73B]/40 bg-[#F27B35]/10 px-3 py-1.5 text-xs font-semibold text-[#F5B73B] transition hover:border-[#F5B73B] hover:bg-[#F27B35]/20"
+                      >
+                        <MessageSquarePlus className="h-3.5 w-3.5" />
+                        {t('reels.addCommentBtn')}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => handleSelectHistoryJob(job)}
@@ -1810,6 +2009,166 @@ export const ReelsStudioPage: React.FC = () => {
           </div>
         )}
       </section>
+
+      {/* Manual Comment / Retry Modal for Published Reels */}
+      {commentModalJob && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reels-comment-modal-title"
+          onClick={() => !postingManualComment && setCommentModalJob(null)}
+        >
+          <form
+            onSubmit={(e) => void handleManualCommentSubmit(e)}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-2xl border border-line bg-surface p-5 sm:p-6 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3
+                  id="reels-comment-modal-title"
+                  className="font-serif text-lg font-bold text-primary truncate"
+                >
+                  {t('reels.commentModalTitle')}
+                </h3>
+                <p className="text-xs text-muted truncate">
+                  «{commentModalJob.book_title}»
+                  {commentModalJob.author ? ` — ${commentModalJob.author}` : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={postingManualComment}
+                onClick={() => setCommentModalJob(null)}
+                aria-label={t('common.close')}
+                className="rounded-lg p-1.5 text-muted hover:bg-elevated hover:text-primary"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Platform Selector */}
+            <div className="space-y-1.5">
+              <span className="block text-xs font-semibold uppercase tracking-wide text-muted">
+                {t('reels.commentPlatformLabel')}
+              </span>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={!commentModalJob.ig_media_id || postingManualComment}
+                  onClick={() => setCommentModalPlatform('instagram')}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition disabled:opacity-40 ${
+                    commentModalPlatform === 'instagram'
+                      ? 'border-[#F27B35] bg-[#F27B35]/15 text-[#F5B73B]'
+                      : 'border-line bg-elevated text-muted hover:text-primary'
+                  }`}
+                >
+                  <Instagram className="h-3.5 w-3.5" />
+                  Instagram
+                </button>
+                <button
+                  type="button"
+                  disabled={!commentModalJob.tg_message_id || postingManualComment}
+                  onClick={() => setCommentModalPlatform('telegram')}
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition disabled:opacity-40 ${
+                    commentModalPlatform === 'telegram'
+                      ? 'border-sky-400 bg-sky-500/15 text-sky-300'
+                      : 'border-line bg-elevated text-muted hover:text-primary'
+                  }`}
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  Telegram
+                </button>
+              </div>
+            </div>
+
+            {/* Comment Textarea + Template Button */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="reels-manual-comment-text"
+                  className="text-xs font-semibold uppercase tracking-wide text-muted"
+                >
+                  {t('reels.autoCommentLabel')}
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCommentModalText(
+                      buildAttributionCommentTemplate(
+                        commentModalJob.book_title,
+                        commentModalJob.author
+                      )
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#F5B73B]/40 bg-[#F27B35]/10 px-2.5 py-1 text-[11px] font-semibold text-[#F5B73B] hover:bg-[#F27B35]/20"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  {t('reels.attributionTemplateBtn')}
+                </button>
+              </div>
+              <textarea
+                id="reels-manual-comment-text"
+                rows={4}
+                maxLength={2200}
+                required
+                value={commentModalText}
+                onChange={(e) => setCommentModalText(e.target.value)}
+                placeholder={t('reels.autoCommentPlaceholder')}
+                className="w-full rounded-xl border border-line bg-elevated px-3.5 py-2.5 text-sm text-primary focus:border-[#F27B35] focus:outline-none resize-y"
+              />
+            </div>
+
+            {commentModalPlatform === 'telegram' ? (
+              <label
+                htmlFor="reels-manual-comment-pin"
+                className="inline-flex items-center gap-2 text-xs font-medium text-primary cursor-pointer select-none"
+              >
+                <input
+                  id="reels-manual-comment-pin"
+                  type="checkbox"
+                  checked={commentModalPin}
+                  onChange={(e) => setCommentModalPin(e.target.checked)}
+                  className="h-4 w-4 rounded border-line accent-[#F27B35]"
+                />
+                <Pin className="h-3.5 w-3.5 text-sky-400" />
+                <span>{t('reels.pinTelegramCommentLabel')}</span>
+              </label>
+            ) : (
+              <p className="text-[11px] text-muted">{t('reels.igPinManualNote')}</p>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={postingManualComment}
+                onClick={() => setCommentModalJob(null)}
+                className="rounded-xl border border-line bg-elevated px-4 py-2 text-xs font-medium text-primary"
+              >
+                {t('common.cancel')}
+              </button>
+              <button
+                type="submit"
+                disabled={postingManualComment || !commentModalText.trim()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#F27B35] to-[#F5B73B] px-4 py-2 text-xs font-bold text-[#140D08] hover:brightness-105 disabled:opacity-50"
+              >
+                {postingManualComment ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    {t('reels.commentSubmittingBtn')}
+                  </>
+                ) : (
+                  <>
+                    <Send className="h-3.5 w-3.5" />
+                    {t('reels.commentSubmitBtn')}
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };
