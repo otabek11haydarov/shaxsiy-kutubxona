@@ -672,13 +672,11 @@ async def test_chat_layer1_blocks_without_calling_gemini_and_layer2_handles_safe
             assert gemini_calls == 1
             assert captured_safety_settings[0] is not None
             assert len(captured_safety_settings[0]) == 4
-            categories = {str(s.category) for s in captured_safety_settings[0]}
-            thresholds = {str(s.threshold) for s in captured_safety_settings[0]}
-            assert any("SEXUALLY_EXPLICIT" in c for c in categories)
-            assert any("HARASSMENT" in c for c in categories)
-            assert any("HATE_SPEECH" in c for c in categories)
-            assert any("DANGEROUS_CONTENT" in c for c in categories)
-            assert all("BLOCK_LOW_AND_ABOVE" in t for t in thresholds)
+            by_cat = {str(s.category): str(s.threshold) for s in captured_safety_settings[0]}
+            assert any("SEXUALLY_EXPLICIT" in c and "BLOCK_LOW_AND_ABOVE" in t for c, t in by_cat.items())
+            assert any("HARASSMENT" in c and "BLOCK_MEDIUM_AND_ABOVE" in t for c, t in by_cat.items())
+            assert any("HATE_SPEECH" in c and "BLOCK_MEDIUM_AND_ABOVE" in t for c, t in by_cat.items())
+            assert any("DANGEROUS_CONTENT" in c and "BLOCK_ONLY_HIGH" in t for c, t in by_cat.items())
 
             events_l2 = _parse_sse_events(res_l2.text)
             deltas_l2 = "".join(e["text"] for e in events_l2 if e.get("type") == "delta")
@@ -704,6 +702,13 @@ async def test_chat_layer1_blocks_without_calling_gemini_and_layer2_handles_safe
             ).scalars().all()
             assert len(mod_logs) >= 2
             assert all(r.status_code == 422 for r in mod_logs)
+            layers = {
+                (r.request_summary or {}).get("moderation_layer")
+                for r in mod_logs
+                if isinstance(r.request_summary, dict)
+            }
+            assert "layer1_pre_llm" in layers
+            assert "layer2_gemini_safety" in layers
 
 
 def test_political_inter_ethnic_and_religious_neutrality_guardrails():
@@ -775,6 +780,39 @@ def test_political_inter_ethnic_and_religious_neutrality_guardrails():
         allowed, reason = check_message_moderation(sample)
         assert allowed is True, f"False positive on clean book prompt: {sample} ({reason})"
         assert reason is None
+
+
+def test_literary_historical_queries_pass_moderation_and_detect_message_language():
+    from app.services.moderation import (
+        check_message_moderation,
+        inspect_message_moderation,
+        resolve_refusal_language,
+    )
+
+    literary_queries = [
+        "Ismoil kitobda nima deyilgan",
+        "Jinoyat va jazoda Raskolnikov nimaga qotillik qiladi?",
+        "Cho'qintirgan otada mafiya qoidalari",
+        "Qissasi Rabg'uziy asarida Ibrohim va Ismoil qissasi qanday bayon qilingan?",
+    ]
+    for query in literary_queries:
+        allowed, reason, matched_rule = inspect_message_moderation(query)
+        assert allowed is True, f"False positive on: {query} ({reason}, {matched_rule})"
+        assert reason is None
+        assert matched_rule is None
+        assert check_message_moderation(query) == (True, None)
+
+    # Real profanity is still blocked with internal matched_rule reported
+    allowed_bad, reason_bad, rule_bad = inspect_message_moderation("seni onangni sikay")
+    assert allowed_bad is False
+    assert reason_bad == "profanity_uz"
+    assert rule_bad is not None and "uz_profanity_word_boundary" in rule_bad
+
+    # Language detection uses message text, not blindly UI language
+    assert resolve_refusal_language("Ismoil kitobda nima deyilgan", ui_language="en") == "uz"
+    assert resolve_refusal_language("Jinoyat va jazoda Raskolnikov nimaga qotillik qiladi?", ui_language="en") == "uz"
+    assert resolve_refusal_language("What is the main theme of 1984?", ui_language="uz") == "en"
+    assert resolve_refusal_language("Что написано в этой книге про Исмоила?", ui_language="en") == "ru"
 
 
 

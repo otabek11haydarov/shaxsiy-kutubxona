@@ -42,8 +42,8 @@ from app.services.gemini_client import (
     stream_chat_with_fallback,
 )
 from app.services.moderation import (
-    check_message_moderation,
     get_decency_refusal,
+    inspect_message_moderation,
     resolve_refusal_language,
 )
 
@@ -408,7 +408,7 @@ async def send_ai_chat_message(
     quota = await _compute_chat_quota(db, current_user)
 
     # Layer 1 — Fast pre-LLM profanity/vulgarity moderation check (0ms, zero Gemini API calls)
-    is_clean, mod_reason = check_message_moderation(payload.content)
+    is_clean, mod_reason, matched_rule = inspect_message_moderation(payload.content)
     if not is_clean:
         refusal_lang = resolve_refusal_language(
             payload.content,
@@ -428,11 +428,14 @@ async def send_ai_chat_message(
                         request_summary={
                             "session_id": str(session.id),
                             "language": payload.language,
+                            "detected_language": refusal_lang,
+                            "moderation_layer": "layer1_pre_llm",
                             "moderation_reason": mod_reason,
+                            "matched_rule": matched_rule,
                         },
                         status_code=422,
                         error_type="moderation_blocked",
-                        message=f"Layer 1 moderation blocked message (category={mod_reason})",
+                        message=f"Layer 1 moderation blocked message (category={mod_reason}, rule={matched_rule})",
                         stack_trace=None,
                         ip_address=client_ip[:45] if client_ip else None,
                         user_agent=scrub_sensitive_text(user_agent, max_len=500)
@@ -638,6 +641,7 @@ async def send_ai_chat_message(
             yield f"data: {done_frame}\n\n"
         except AiSafetyBlockedError as exc:
             # Layer 2 Gemini safety block: roll back user turn, log moderation_blocked, return clean decency refusal
+            refusal_lang = resolve_refusal_language(raw_user_content, ui_language=req_language)
             try:
                 sf = get_session_factory()
                 async with sf() as mod_db:
@@ -653,7 +657,10 @@ async def send_ai_chat_message(
                             request_summary={
                                 "session_id": str(target_session_id),
                                 "language": req_language,
+                                "detected_language": refusal_lang,
+                                "moderation_layer": "layer2_gemini_safety",
                                 "moderation_reason": "gemini_safety_filter",
+                                "matched_rule": scrub_sensitive_text(str(exc), max_len=250),
                             },
                             status_code=422,
                             error_type="moderation_blocked",
@@ -675,7 +682,6 @@ async def send_ai_chat_message(
                 chunks.clear()
                 yield 'data: {"type":"reset"}\n\n'
 
-            refusal_lang = resolve_refusal_language(raw_user_content, ui_language=req_language)
             refusal_text = get_decency_refusal(refusal_lang)
             delta_frame = json.dumps(
                 {"type": "delta", "text": refusal_text},

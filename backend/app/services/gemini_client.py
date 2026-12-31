@@ -33,32 +33,42 @@ STRICT_SAFETY_SETTINGS: list[types.SafetySetting] = [
     ),
     types.SafetySetting(
         category=types.HarmCategory.HARM_CATEGORY_HARASSMENT,
-        threshold=types.HarmBlockThreshold.BLOCK_LOW_AND_ABOVE,
+        threshold=types.HarmBlockThreshold.BLOCK_MEDIUM_AND_ABOVE,
     ),
     types.SafetySetting(
         category=types.HarmCategory.HARM_CATEGORY_HATE_SPEECH,
-        threshold=types.HarmBlockThreshold.BLOCK_LOW_AND_ABOVE,
+        threshold=types.HarmBlockThreshold.BLOCK_MEDIUM_AND_ABOVE,
     ),
     types.SafetySetting(
         category=types.HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT,
-        threshold=types.HarmBlockThreshold.BLOCK_LOW_AND_ABOVE,
+        threshold=types.HarmBlockThreshold.BLOCK_ONLY_HIGH,
     ),
 ]
 
 _SAFETY_FINISH_TOKENS = ("SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "MODEL_ARMOR")
 
 
-def _chunk_triggered_safety_block(chunk: Any) -> bool:
+def _extract_chunk_safety_block_detail(chunk: Any) -> str | None:
     prompt_feedback = getattr(chunk, "prompt_feedback", None)
-    if prompt_feedback is not None and getattr(prompt_feedback, "block_reason", None):
-        return True
+    if prompt_feedback is not None:
+        block_reason = getattr(prompt_feedback, "block_reason", None)
+        if block_reason:
+            return f"prompt_block_reason={block_reason}"
     for cand in getattr(chunk, "candidates", None) or []:
         finish_reason = getattr(cand, "finish_reason", None)
         if finish_reason is not None:
             fr_str = str(finish_reason).upper()
             if any(tok in fr_str for tok in _SAFETY_FINISH_TOKENS):
-                return True
-    return False
+                ratings_summary: list[str] = []
+                for rating in getattr(cand, "safety_ratings", None) or []:
+                    cat = str(getattr(rating, "category", "") or "")
+                    prob = str(getattr(rating, "probability", "") or "")
+                    blocked = bool(getattr(rating, "blocked", False))
+                    if blocked or (prob and "NEGLIGIBLE" not in prob.upper()):
+                        ratings_summary.append(f"{cat}:{prob}{'(blocked)' if blocked else ''}")
+                ratings_part = f", ratings=[{', '.join(ratings_summary)}]" if ratings_summary else ""
+                return f"finish_reason={finish_reason}{ratings_part}"
+    return None
 
 
 def _is_safety_block_exception(err_lower: str) -> bool:
@@ -278,13 +288,14 @@ async def stream_chat_with_fallback(
                     for chunk in stream:
                         if stop_event.is_set():
                             return
-                        if _chunk_triggered_safety_block(chunk):
+                        safety_detail = _extract_chunk_safety_block_detail(chunk)
+                        if safety_detail:
                             if emitted_any:
                                 _enqueue("reset", candidate)
                             _enqueue(
                                 "error",
                                 AiSafetyBlockedError(
-                                    f"Response blocked by Gemini safety filter ({candidate})."
+                                    f"Response blocked by Gemini safety filter ({candidate}; {safety_detail})."
                                 ),
                             )
                             return
