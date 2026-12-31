@@ -273,10 +273,10 @@ async def test_ai_planner_generate_rate_limit_admin_unlimited_and_apply_protects
     admin_email = f"pytest.aiadm.{uuid.uuid4().hex[:8]}@gmail.com"
     cleanup_stage4_ai_tests["subs"].extend([user_sub, admin_sub])
 
-    monkeypatch.setenv("GEMINI_API_KEY", "AIzaSyPytestDummyKey12345678901234567890")
+    monkeypatch.setenv("GEMINI_API_KEY", "pytest-dummy-gemini-key-not-real")
     monkeypatch.setenv("GEMINI_MODEL", "gemini-2.5-flash")
     monkeypatch.setenv("AI_DAILY_LIMIT_PER_USER", "2")
-    monkeypatch.setenv("ADMIN_EMAILS", f"nlidernomerr1@gmail.com,{admin_email}")
+    monkeypatch.setenv("ADMIN_EMAILS", f"pytest.root.admin@gmail.com,{admin_email}")
     get_settings.cache_clear()
 
     unique_new_title = f"Pytest Data Intensive {uuid.uuid4().hex[:6]}"

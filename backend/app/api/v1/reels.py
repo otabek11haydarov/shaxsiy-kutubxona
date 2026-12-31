@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.database import get_db, get_session_factory
 from app.core.security import require_super_admin
+from app.middleware.observability import scrub_sensitive_text
 from app.models.reels import ReelJob, ReelJobStatus
 from app.models.user_shelf import User
 from app.schemas.reels import (
@@ -53,6 +54,22 @@ router = APIRouter(
     tags=["reels"],
     dependencies=[Depends(require_super_admin)],
 )
+
+
+def _scrub_reel_error(raw_message: str) -> str:
+    """Redact all configured backend secrets and token patterns from error messages."""
+    settings = get_settings()
+    cleaned = raw_message
+    for secret in (
+        settings.ig_access_token,
+        settings.telegram_bot_token,
+        settings.effective_supabase_service_key,
+        settings.jwt_secret_key,
+        settings.gemini_api_key,
+    ):
+        if secret and secret.strip():
+            cleaned = cleaned.replace(secret.strip(), "[REDACTED]")
+    return scrub_sensitive_text(cleaned, max_len=2000)
 
 
 def _serialize_reel_job(job: ReelJob) -> ReelJobRead:
@@ -174,16 +191,7 @@ async def process_reel_generation_job(
                 job.updated_at = datetime.now(timezone.utc)
                 await db.commit()
     except Exception as exc:
-        settings = get_settings()
-        raw_err = str(exc) or type(exc).__name__
-        for secret in (
-            settings.ig_access_token,
-            settings.telegram_bot_token,
-            settings.effective_supabase_service_key,
-            settings.jwt_secret_key,
-        ):
-            if secret and secret.strip():
-                raw_err = raw_err.replace(secret.strip(), "[REDACTED]")
+        raw_err = _scrub_reel_error(str(exc) or type(exc).__name__)
         async with session_factory() as db:
             job = (await db.execute(select(ReelJob).where(ReelJob.id == job_id))).scalar_one_or_none()
             if job is not None:
@@ -250,16 +258,9 @@ async def upload_ready_reel(
     except HTTPException:
         raise
     except Exception as exc:
-        settings = get_settings()
-        err_msg = str(exc) or "Videoni Supabase Storage'ga yuklab bo'lmadi."
-        for secret in (
-            settings.ig_access_token,
-            settings.telegram_bot_token,
-            settings.effective_supabase_service_key,
-            settings.jwt_secret_key,
-        ):
-            if secret and secret.strip():
-                err_msg = err_msg.replace(secret.strip(), "[REDACTED]")
+        err_msg = _scrub_reel_error(
+            str(exc) or "Videoni Supabase Storage'ga yuklab bo'lmadi."
+        )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=err_msg[:500],
@@ -535,15 +536,9 @@ async def publish_reel_job_telegram(
             plain_caption=effective_caption,
         )
     except Exception as exc:
-        err_msg = str(exc) or "Telegram kanalga yuborishda xatolik yuz berdi."
-        for secret in (
-            settings.telegram_bot_token,
-            settings.ig_access_token,
-            settings.effective_supabase_service_key,
-            settings.jwt_secret_key,
-        ):
-            if secret and secret.strip():
-                err_msg = err_msg.replace(secret.strip(), "[REDACTED]")
+        err_msg = _scrub_reel_error(
+            str(exc) or "Telegram kanalga yuborishda xatolik yuz berdi."
+        )
         job.error_message = err_msg[:2000]
         job.updated_at = datetime.now(timezone.utc)
         await db.commit()

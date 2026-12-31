@@ -64,10 +64,10 @@ class Settings(BaseSettings):
     cookie_secure: bool = False
     cookie_samesite: str = ""
     admin_emails: str = ""
-    super_admin_email: str = "nlidernomerr1@gmail.com"
+    super_admin_email: str = ""
 
     # Reels Studio, Instagram Graph API & Telegram Channel Publishing
-    ig_user_id: str = "17841437858197531"
+    ig_user_id: str = ""
     ig_access_token: str = ""
     telegram_bot_token: str = ""
     telegram_channel_id: str = ""

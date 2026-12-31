@@ -297,10 +297,10 @@ async def test_ai_chat_crud_isolation_sse_streaming_and_rate_limit(
     email_adm = f"pytest.chatadm.{uuid.uuid4().hex[:8]}@gmail.com"
     cleanup_stage5_ai_chat_tests["subs"].extend([sub_a, sub_b, sub_adm])
 
-    monkeypatch.setenv("GEMINI_API_KEY", "AIzaSyPytestDummyChatKey123456789012345")
+    monkeypatch.setenv("GEMINI_API_KEY", "pytest-dummy-chat-key-not-real")
     monkeypatch.setenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     monkeypatch.setenv("AI_CHAT_DAILY_LIMIT_PER_USER", "2")
-    monkeypatch.setenv("ADMIN_EMAILS", f"nlidernomerr1@gmail.com,{email_adm}")
+    monkeypatch.setenv("ADMIN_EMAILS", f"pytest.root.admin@gmail.com,{email_adm}")
     get_settings.cache_clear()
 
     async def fake_stream(**_kwargs):
@@ -438,7 +438,7 @@ async def test_mid_stream_503_emits_reset_falls_back_to_model2_and_all_fail_hide
     email = f"pytest.mid503.{uuid.uuid4().hex[:8]}@gmail.com"
     cleanup_stage5_ai_chat_tests["subs"].append(sub)
 
-    monkeypatch.setenv("GEMINI_API_KEY", "AIzaSyPytestMidStreamKey123456789012345")
+    monkeypatch.setenv("GEMINI_API_KEY", "pytest-dummy-midstream-key-not-real")
     monkeypatch.setenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     monkeypatch.setenv("AI_CHAT_DAILY_LIMIT_PER_USER", "3")
     get_settings.cache_clear()
@@ -614,7 +614,7 @@ async def test_chat_layer1_blocks_without_calling_gemini_and_layer2_handles_safe
     email = f"pytest.mod.{uuid.uuid4().hex[:8]}@gmail.com"
     cleanup_stage5_ai_chat_tests["subs"].append(sub)
 
-    monkeypatch.setenv("GEMINI_API_KEY", "AIzaSyPytestModerationKey123456789012345")
+    monkeypatch.setenv("GEMINI_API_KEY", "pytest-dummy-moderation-key-not-real")
     monkeypatch.setenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     monkeypatch.setenv("AI_CHAT_DAILY_LIMIT_PER_USER", "5")
     get_settings.cache_clear()

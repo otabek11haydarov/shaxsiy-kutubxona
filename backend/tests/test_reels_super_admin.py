@@ -154,8 +154,8 @@ async def test_super_admin_passes_admin_and_reels_while_others_get_403(
 
     configure_reels_test_env["user_subs"].extend([super_sub, admin_sub, user_sub])
 
-    monkeypatch.setenv("SUPER_ADMIN_EMAIL", f"nlidernomerr1@gmail.com,{super_email}")
-    monkeypatch.setenv("ADMIN_EMAILS", f"nlidernomerr1@gmail.com,{admin_email}")
+    monkeypatch.setenv("SUPER_ADMIN_EMAIL", f"pytest.root.admin@gmail.com,{super_email}")
+    monkeypatch.setenv("ADMIN_EMAILS", f"pytest.root.admin@gmail.com,{admin_email}")
     get_settings.cache_clear()
 
     # 1. Super Admin resolves as super_admin and passes BOTH /api/v1/admin/* and /api/reels/*
@@ -221,7 +221,7 @@ async def test_reels_generate_poll_and_publish_lifecycle(
     super_email = f"pytest.reels.owner.{uuid.uuid4().hex[:8]}@gmail.com"
     configure_reels_test_env["user_subs"].append(super_sub)
 
-    monkeypatch.setenv("SUPER_ADMIN_EMAIL", f"nlidernomerr1@gmail.com,{super_email}")
+    monkeypatch.setenv("SUPER_ADMIN_EMAIL", f"pytest.root.admin@gmail.com,{super_email}")
     get_settings.cache_clear()
 
     observed_temp_dirs: list[Path] = []
@@ -304,8 +304,8 @@ async def test_reels_upload_ready_video_and_publish(
     admin_email = f"pytest.upload.adm.{uuid.uuid4().hex[:8]}@gmail.com"
     configure_reels_test_env["user_subs"].extend([super_sub, admin_sub])
 
-    monkeypatch.setenv("SUPER_ADMIN_EMAIL", f"nlidernomerr1@gmail.com,{super_email}")
-    monkeypatch.setenv("ADMIN_EMAILS", f"nlidernomerr1@gmail.com,{admin_email}")
+    monkeypatch.setenv("SUPER_ADMIN_EMAIL", f"pytest.root.admin@gmail.com,{super_email}")
+    monkeypatch.setenv("ADMIN_EMAILS", f"pytest.root.admin@gmail.com,{admin_email}")
     get_settings.cache_clear()
 
     sample_mp4 = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom\x00\x00\x00\x08free"
@@ -547,8 +547,8 @@ async def test_reels_publish_telegram_rbac_and_alongside_instagram(
     admin_email = f"pytest.tg.adm.{uuid.uuid4().hex[:8]}@gmail.com"
     configure_reels_test_env["user_subs"].extend([super_sub, admin_sub])
 
-    monkeypatch.setenv("SUPER_ADMIN_EMAIL", f"nlidernomerr1@gmail.com,{super_email}")
-    monkeypatch.setenv("ADMIN_EMAILS", f"nlidernomerr1@gmail.com,{admin_email}")
+    monkeypatch.setenv("SUPER_ADMIN_EMAIL", f"pytest.root.admin@gmail.com,{super_email}")
+    monkeypatch.setenv("ADMIN_EMAILS", f"pytest.root.admin@gmail.com,{admin_email}")
     get_settings.cache_clear()
 
     # Non-super_admin receives 403 on POST /api/reels/jobs/{id}/publish-telegram

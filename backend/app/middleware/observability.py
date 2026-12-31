@@ -43,6 +43,10 @@ _SCRUB_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"sb_secret_[A-Za-z0-9_-]+"), "[REDACTED_SUPABASE_KEY]"),
     # Google / Gemini API keys
     (re.compile(r"AIza[A-Za-z0-9_-]{30,}"), "[REDACTED_GEMINI_KEY]"),
+    # Telegram Bot API tokens (<digits>:<token>)
+    (re.compile(r"\b\d{8,12}:[A-Za-z0-9_-]{30,}\b"), "[REDACTED_TELEGRAM_TOKEN]"),
+    # Instagram / Meta Graph API access tokens
+    (re.compile(r"\b(?:EAA|IGAA|IGQW)[A-Za-z0-9]{20,}\b"), "[REDACTED_IG_TOKEN]"),
     # Bearer tokens
     (re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+"), "Bearer [REDACTED]"),
     # Cookie access_token values
