@@ -59,9 +59,6 @@ class ReelJob(Base):
         DateTime(timezone=True),
         nullable=True,
     )
-    comment_text: Mapped[str | None] = mapped_column(Text, nullable=True)
-    ig_comment_id: Mapped[str | None] = mapped_column(Text, nullable=True)
-    tg_comment_message_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     hook_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     hook_duration_ms: Mapped[int] = mapped_column(
         Integer,

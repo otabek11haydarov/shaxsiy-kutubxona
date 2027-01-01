@@ -1116,9 +1116,6 @@ export interface ReelJobItem {
   ig_media_id: string | null;
   tg_message_id?: string | null;
   tg_published_at?: string | null;
-  comment_text?: string | null;
-  ig_comment_id?: string | null;
-  tg_comment_message_id?: string | null;
   hook_text?: string | null;
   hook_duration_ms?: number;
   thumb_offset_ms?: number;
@@ -1141,24 +1138,15 @@ export interface ReelUploadResponse {
 export interface ReelPublishResponse {
   status: ReelJobStatus;
   ig_media_id: string;
-  ig_comment_id?: string | null;
-  comment_pinned?: boolean | null;
-  pin_note?: string | null;
-  comment_error?: string | null;
 }
 
 export interface ReelTelegramPublishResponse {
   status: string;
   tg_message_id: string;
-  tg_comment_message_id?: string | null;
-  comment_pinned?: boolean | null;
-  pin_note?: string | null;
-  comment_error?: string | null;
 }
 
 export interface ReelPublishPayload {
   caption?: string;
-  comment_text?: string;
   thumb_offset_ms?: number;
 }
 
@@ -1167,22 +1155,6 @@ export interface ReelTelegramPublishPayload {
   quote?: string;
   book_title?: string;
   author?: string;
-  comment_text?: string;
-  pin_telegram_comment?: boolean;
-}
-
-export interface ReelManualCommentPayload {
-  platform: 'instagram' | 'telegram';
-  comment_text: string;
-  pin?: boolean;
-}
-
-export interface ReelManualCommentResponse {
-  platform: 'instagram' | 'telegram';
-  ig_comment_id?: string | null;
-  tg_comment_message_id?: string | null;
-  pinned: boolean;
-  pin_note?: string | null;
 }
 
 async function reelsApiFetch(path: string, options: ApiFetchOptions = {}): Promise<Response> {
@@ -1301,24 +1273,6 @@ export async function publishReelTelegramJob(
     );
   }
   return (await res.json()) as ReelTelegramPublishResponse;
-}
-
-export async function postReelComment(
-  jobId: string,
-  payload: ReelManualCommentPayload
-): Promise<ReelManualCommentResponse> {
-  const res = await reelsApiFetch(`/reels/jobs/${jobId}/comment`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    throw new ApiError(
-      res.status,
-      await extractErrorDetail(res, 'Izoh yuborib bo‘lmadi.')
-    );
-  }
-  return (await res.json()) as ReelManualCommentResponse;
 }
 
 // ============================================================================

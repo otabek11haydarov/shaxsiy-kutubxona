@@ -30,8 +30,6 @@ from app.models.user_shelf import User
 from app.schemas.reels import (
     ReelGenerateResponse,
     ReelJobRead,
-    ReelManualCommentRequest,
-    ReelManualCommentResponse,
     ReelPublishRequest,
     ReelPublishResponse,
     ReelTelegramPublishResponse,
@@ -41,8 +39,6 @@ from app.services.reels_service import (
     MAX_REEL_UPLOAD_BYTES,
     build_default_caption,
     format_telegram_html_caption,
-    post_instagram_comment,
-    post_telegram_comment,
     publish_instagram_reel,
     publish_telegram_video,
     render_book_reel,
@@ -90,9 +86,6 @@ def _serialize_reel_job(job: ReelJob) -> ReelJobRead:
         ig_media_id=job.ig_media_id,
         tg_message_id=job.tg_message_id,
         tg_published_at=job.tg_published_at,
-        comment_text=job.comment_text,
-        ig_comment_id=job.ig_comment_id,
-        tg_comment_message_id=job.tg_comment_message_id,
         hook_text=job.hook_text,
         hook_duration_ms=job.hook_duration_ms if job.hook_duration_ms is not None else 2500,
         thumb_offset_ms=job.thumb_offset_ms if job.thumb_offset_ms is not None else 0,
@@ -225,7 +218,6 @@ async def upload_ready_reel(
     quote: str | None = Form(default=None, max_length=1500),
     book_title: str | None = Form(default=None, max_length=255),
     author: str | None = Form(default=None, max_length=255),
-    comment_text: str | None = Form(default=None, max_length=2200),
     thumb_offset_ms: int = Form(default=0),
     hook_text: str | None = Form(default=None),
     current_user: User = Depends(require_super_admin),
@@ -303,7 +295,6 @@ async def upload_ready_reel(
     resolved_author = (author or "").strip()
     resolved_caption = (caption or "").strip()
     resolved_quote = (quote or "").strip()
-    resolved_comment = (comment_text or "").strip() or None
 
     job = ReelJob(
         id=job_id,
@@ -312,7 +303,6 @@ async def upload_ready_reel(
         author=resolved_author,
         quote=resolved_quote,
         caption=resolved_caption,
-        comment_text=resolved_comment,
         hook_text=cleaned_hook,
         thumb_offset_ms=int(thumb_offset_ms),
         status=ReelJobStatus.ready.value,
@@ -339,7 +329,6 @@ async def generate_reel(
     duration: float = Form(default=10.0, ge=7.0, le=15.0),
     music_start: float = Form(default=0.0, ge=0.0, le=3600.0),
     caption: str | None = Form(default=None, max_length=2200),
-    comment_text: str | None = Form(default=None, max_length=2200),
     hook_text: str | None = Form(default=None),
     hook_duration_ms: int = Form(default=2500),
     thumb_offset_ms: int = Form(default=0),
@@ -421,7 +410,6 @@ async def generate_reel(
             author=cleaned_author,
             quote=cleaned_quote,
             caption=resolved_caption,
-            comment_text=(comment_text or "").strip() or None,
             hook_text=cleaned_hook,
             hook_duration_ms=clamped_hook_duration_ms,
             thumb_offset_ms=int(thumb_offset_ms),
@@ -504,8 +492,6 @@ async def publish_reel_job(
     if payload is not None:
         if payload.caption is not None:
             job.caption = payload.caption.strip()
-        if payload.comment_text is not None:
-            job.comment_text = payload.comment_text.strip() or None
         if payload.thumb_offset_ms is not None:
             if int(payload.thumb_offset_ms) < 0:
                 raise HTTPException(
@@ -544,36 +530,9 @@ async def publish_reel_job(
     job.updated_at = datetime.now(timezone.utc)
     await db.commit()
 
-    # Best-effort auto-comment on Instagram (never fail the published Reel if comment permission is missing)
-    ig_comment_id: str | None = None
-    comment_pinned: bool | None = None
-    pin_note: str | None = None
-    comment_error: str | None = None
-    effective_comment = (job.comment_text or "").strip()
-    if effective_comment and not job.ig_comment_id:
-        try:
-            settings = get_settings()
-            comment_res = await post_instagram_comment(
-                ig_media_id=ig_media_id,
-                access_token=settings.ig_access_token,
-                message=effective_comment,
-            )
-            ig_comment_id = str(comment_res["ig_comment_id"])
-            comment_pinned = bool(comment_res.get("pinned", False))
-            pin_note = comment_res.get("pin_note")
-            job.ig_comment_id = ig_comment_id
-            job.updated_at = datetime.now(timezone.utc)
-            await db.commit()
-        except Exception as c_exc:
-            comment_error = _scrub_reel_error(str(c_exc))[:400]
-
     return ReelPublishResponse(
         status=job.status,
         ig_media_id=ig_media_id,
-        ig_comment_id=ig_comment_id,
-        comment_pinned=comment_pinned,
-        pin_note=pin_note,
-        comment_error=comment_error,
     )
 
 
@@ -612,8 +571,6 @@ async def publish_reel_job_telegram(
             job.book_title = payload.book_title.strip()
         if payload.author is not None:
             job.author = payload.author.strip()
-        if payload.comment_text is not None:
-            job.comment_text = payload.comment_text.strip() or None
 
     effective_quote = (job.quote or "").strip()
     effective_title = (job.book_title or "").strip()
@@ -663,119 +620,7 @@ async def publish_reel_job_telegram(
     job.updated_at = now
     await db.commit()
 
-    # Best-effort auto-comment & optional pin on Telegram
-    tg_comment_message_id: str | None = None
-    comment_pinned: bool | None = None
-    pin_note: str | None = None
-    comment_error: str | None = None
-    effective_comment = (job.comment_text or "").strip()
-    want_pin = bool(payload.pin_telegram_comment) if payload is not None else False
-    if effective_comment and not job.tg_comment_message_id:
-        try:
-            tg_comment_res = await post_telegram_comment(
-                settings.telegram_bot_token,
-                settings.telegram_channel_id,
-                effective_comment,
-                reply_to_message_id=tg_message_id,
-                pin=want_pin,
-            )
-            tg_comment_message_id = str(tg_comment_res["tg_comment_message_id"])
-            comment_pinned = bool(tg_comment_res.get("pinned", False))
-            pin_note = tg_comment_res.get("pin_note")
-            job.tg_comment_message_id = tg_comment_message_id
-            job.updated_at = datetime.now(timezone.utc)
-            await db.commit()
-        except Exception as c_exc:
-            comment_error = _scrub_reel_error(str(c_exc))[:400]
-
     return ReelTelegramPublishResponse(
         status="published_telegram",
         tg_message_id=str(tg_message_id),
-        tg_comment_message_id=tg_comment_message_id,
-        comment_pinned=comment_pinned,
-        pin_note=pin_note,
-        comment_error=comment_error,
-    )
-
-
-@router.post("/jobs/{job_id}/comment", response_model=ReelManualCommentResponse)
-async def post_reel_job_comment(
-    job_id: uuid.UUID,
-    payload: ReelManualCommentRequest,
-    db: AsyncSession = Depends(get_db),
-) -> ReelManualCommentResponse:
-    """Standalone manual comment / retry endpoint for an already-published Reel."""
-    job = (await db.execute(select(ReelJob).where(ReelJob.id == job_id))).scalar_one_or_none()
-    if job is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Reel topshirig'i topilmadi.",
-        )
-
-    cleaned_comment = payload.comment_text.strip()
-    if not cleaned_comment:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="Izoh matni bo'sh bo'lishi mumkin emas.",
-        )
-
-    settings = get_settings()
-    if payload.platform == "instagram":
-        if not job.ig_media_id:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Ushbu Reel hali Instagram'ga joylanmagan.",
-            )
-        try:
-            res = await post_instagram_comment(
-                ig_media_id=job.ig_media_id,
-                access_token=settings.ig_access_token,
-                message=cleaned_comment,
-            )
-        except Exception as exc:
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail=_scrub_reel_error(str(exc)),
-            ) from exc
-
-        job.comment_text = cleaned_comment
-        job.ig_comment_id = str(res["ig_comment_id"])
-        job.updated_at = datetime.now(timezone.utc)
-        await db.commit()
-        return ReelManualCommentResponse(
-            platform="instagram",
-            ig_comment_id=job.ig_comment_id,
-            pinned=False,
-            pin_note=res.get("pin_note"),
-        )
-
-    # platform == "telegram"
-    if not job.tg_message_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Ushbu Reel hali Telegram kanalga joylanmagan.",
-        )
-    try:
-        res = await post_telegram_comment(
-            settings.telegram_bot_token,
-            settings.telegram_channel_id,
-            cleaned_comment,
-            reply_to_message_id=job.tg_message_id,
-            pin=payload.pin,
-        )
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=_scrub_reel_error(str(exc)),
-        ) from exc
-
-    job.comment_text = cleaned_comment
-    job.tg_comment_message_id = str(res["tg_comment_message_id"])
-    job.updated_at = datetime.now(timezone.utc)
-    await db.commit()
-    return ReelManualCommentResponse(
-        platform="telegram",
-        tg_comment_message_id=job.tg_comment_message_id,
-        pinned=bool(res.get("pinned", False)),
-        pin_note=res.get("pin_note"),
     )
