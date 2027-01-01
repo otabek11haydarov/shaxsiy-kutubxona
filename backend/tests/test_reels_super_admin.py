@@ -835,3 +835,247 @@ async def test_post_instagram_and_telegram_comment_services_and_auto_comment_end
         assert job_after["comment_text"] == "Yangilangan manba: Mutolaa"
         assert job_after["ig_comment_id"] == "ig_retry_99"
         assert job_after["tg_comment_message_id"] == "8802"
+
+
+def test_compose_hook_overlay_stays_in_upper_safe_zone(tmp_path: Path):
+    from app.services.reels_service import _compose_hook_overlay
+
+    src = tmp_path / "page.jpg"
+    src.write_bytes(_sample_jpeg_bytes())
+
+    hook_path, x_pos, y_pos = _compose_hook_overlay(
+        work_dir=tmp_path,
+        hook_text="Bu birgina gap butun kitobga teng...",
+    )
+    assert hook_path.is_file()
+    with Image.open(hook_path) as hook_im:
+        assert hook_im.mode == "RGBA"
+        w, h = hook_im.size
+        assert w == 928
+        assert x_pos == (1080 - w) // 2
+        assert y_pos >= 164
+        # Strictly above the nudged quote card top (388px) -> zero overlap
+        assert (y_pos + h) <= 364
+
+    bg_path, main_ov, outro_ov = _compose_reel_assets(
+        image_path=src,
+        work_dir=tmp_path,
+        quote="Kimda-kim yomonlikdan saqlansa va sabr qilsa...",
+        book_title="Qissasi Rabg'uziy",
+        author="Nosiriddin Rabg'uziy",
+        hook_text="Bu birgina gap butun kitobga teng...",
+    )
+    assert bg_path.is_file() and main_ov.is_file() and outro_ov.is_file()
+
+
+async def test_publish_instagram_reel_thumb_offset_behavior():
+    from app.services.reels_service import publish_instagram_reel
+
+    recorded_container_payloads: list[dict] = []
+
+    class FakeIgClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, data=None):
+            if url.endswith("/media"):
+                recorded_container_payloads.append(dict(data or {}))
+
+                class CreateResp:
+                    status_code = 200
+                    text = '{"id": "creation_1"}'
+
+                    def json(self):
+                        return {"id": "creation_1"}
+
+                return CreateResp()
+
+            class PubResp:
+                status_code = 200
+                text = '{"id": "ig_media_999"}'
+
+                def json(self):
+                    return {"id": "ig_media_999"}
+
+            return PubResp()
+
+        async def get(self, url, params=None):
+            class StatusResp:
+                status_code = 200
+                text = '{"status_code": "FINISHED"}'
+
+                def json(self):
+                    return {"status_code": "FINISHED"}
+
+            return StatusResp()
+
+    with patch("app.services.reels_service.httpx.AsyncClient", FakeIgClient):
+        # 1. thumb_offset_ms = 0 -> thumb_offset MUST be omitted
+        await publish_instagram_reel(
+            "https://example.supabase.co/storage/v1/object/public/reels/a.mp4",
+            "Caption 0",
+            ig_user_id="17841437858197531",
+            access_token="IGAA_TEST_TOKEN",
+            thumb_offset_ms=0,
+        )
+        # 2. thumb_offset_ms = 3000 -> integer 3000 included
+        await publish_instagram_reel(
+            "https://example.supabase.co/storage/v1/object/public/reels/b.mp4",
+            "Caption 3s",
+            ig_user_id="17841437858197531",
+            access_token="IGAA_TEST_TOKEN",
+            thumb_offset_ms=3000,
+        )
+        # 3. thumb_offset_ms >= video_duration_ms -> clamped to duration - 500
+        await publish_instagram_reel(
+            "https://example.supabase.co/storage/v1/object/public/reels/c.mp4",
+            "Caption clamped",
+            ig_user_id="17841437858197531",
+            access_token="IGAA_TEST_TOKEN",
+            thumb_offset_ms=12000,
+            video_duration_ms=10000,
+        )
+
+    assert "thumb_offset" not in recorded_container_payloads[0]
+    assert recorded_container_payloads[1]["thumb_offset"] == 3000
+    assert isinstance(recorded_container_payloads[1]["thumb_offset"], int)
+    assert recorded_container_payloads[2]["thumb_offset"] == 9500
+
+
+async def test_reels_hook_text_and_thumb_offset_endpoints(
+    monkeypatch: pytest.MonkeyPatch,
+    configure_reels_test_env,
+):
+    super_sub = f"pytest-hook-super-{uuid.uuid4().hex[:10]}"
+    super_email = f"pytest.hook.super.{uuid.uuid4().hex[:8]}@gmail.com"
+    configure_reels_test_env["user_subs"].append(super_sub)
+
+    monkeypatch.setenv("SUPER_ADMIN_EMAIL", f"pytest.root.admin@gmail.com,{super_email}")
+    get_settings.cache_clear()
+
+    render_kwargs_log: list[dict] = []
+
+    def fake_render(_img: Path, _mus: Path | None, output_path: Path, **kwargs) -> Path:
+        render_kwargs_log.append(kwargs)
+        output_path.write_bytes(b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom")
+        return output_path
+
+    def fake_upload(_video_path: Path, object_name: str) -> str:
+        return f"https://example.supabase.co/storage/v1/object/public/reels/{object_name}"
+
+    sample_mp4 = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"
+
+    async with _make_client() as client:
+        assert (
+            await _login_google(
+                client,
+                sub=super_sub,
+                email=super_email,
+                name="Hook Super Admin",
+            )
+        ).status_code == 200
+
+        # 1. Generate rejects hook_text > 90 chars (HTTP 400) and negative thumb_offset_ms (HTTP 400)
+        too_long = await client.post(
+            "/api/reels/generate",
+            files={"image": ("page.jpg", _sample_jpeg_bytes(), "image/jpeg")},
+            data={
+                "quote": "Sabr qilsangiz...",
+                "book_title": "Qissasi Rabg'uziy",
+                "author": "Nosiriddin Rabg'uziy",
+                "hook_text": "A" * 91,
+            },
+        )
+        assert too_long.status_code == 400
+
+        neg_gen = await client.post(
+            "/api/reels/generate",
+            files={"image": ("page.jpg", _sample_jpeg_bytes(), "image/jpeg")},
+            data={
+                "quote": "Sabr qilsangiz...",
+                "book_title": "Qissasi Rabg'uziy",
+                "author": "Nosiriddin Rabg'uziy",
+                "thumb_offset_ms": "-500",
+            },
+        )
+        assert neg_gen.status_code == 400
+
+        # 2. Generate succeeds, clamps hook_duration_ms (9000 -> 4000), persists hook_text & thumb_offset_ms
+        with (
+            patch("app.api.v1.reels.render_book_reel", side_effect=fake_render),
+            patch("app.api.v1.reels.upload_to_supabase_storage", side_effect=fake_upload),
+        ):
+            gen_res = await client.post(
+                "/api/reels/generate",
+                files={"image": ("page.jpg", _sample_jpeg_bytes(), "image/jpeg")},
+                data={
+                    "quote": "Kimda-kim yomonlikdan saqlansa va sabr qilsa...",
+                    "book_title": "Qissasi Rabg'uziy",
+                    "author": "Nosiriddin Rabg'uziy",
+                    "hook_text": "  Bu birgina gap butun kitobga teng...  ",
+                    "hook_duration_ms": "9000",
+                    "thumb_offset_ms": "3000",
+                },
+            )
+        assert gen_res.status_code == 202
+        gen_job_id = gen_res.json()["job_id"]
+        configure_reels_test_env["job_ids"].append(uuid.UUID(gen_job_id))
+        assert render_kwargs_log[0]["hook_text"] == "Bu birgina gap butun kitobga teng..."
+        assert render_kwargs_log[0]["hook_duration_ms"] == 4000
+
+        gen_job = (await client.get(f"/api/reels/jobs/{gen_job_id}")).json()
+        assert gen_job["hook_text"] == "Bu birgina gap butun kitobga teng..."
+        assert gen_job["hook_duration_ms"] == 4000
+        assert gen_job["thumb_offset_ms"] == 3000
+
+        # 3. Upload rejects negative thumb_offset_ms (HTTP 400)
+        neg_up = await client.post(
+            "/api/reels/upload",
+            files={"video": ("ready.mp4", sample_mp4, "video/mp4")},
+            data={"caption": "Test", "thumb_offset_ms": "-1"},
+        )
+        assert neg_up.status_code == 400
+
+        # 4. Upload stores thumb_offset_ms & hook_text metadata with ZERO FFmpeg calls
+        with (
+            patch("app.api.v1.reels.render_book_reel") as mock_render,
+            patch("app.api.v1.reels.upload_to_supabase_storage", side_effect=fake_upload),
+        ):
+            up_res = await client.post(
+                "/api/reels/upload",
+                files={"video": ("ready.mp4", sample_mp4, "video/mp4")},
+                data={
+                    "caption": "Tayyor video #kitob",
+                    "thumb_offset_ms": "2500",
+                    "hook_text": "Metadata hook",
+                },
+            )
+        assert up_res.status_code == 200
+        mock_render.assert_not_called()
+        up_job_id = up_res.json()["job_id"]
+        configure_reels_test_env["job_ids"].append(uuid.UUID(up_job_id))
+
+        up_job = (await client.get(f"/api/reels/jobs/{up_job_id}")).json()
+        assert up_job["thumb_offset_ms"] == 2500
+        assert up_job["hook_text"] == "Metadata hook"
+
+        # 5. Publish passes overridden thumb_offset_ms to publish_instagram_reel
+        with patch(
+            "app.api.v1.reels.publish_instagram_reel",
+            new=AsyncMock(return_value="175555555555"),
+        ) as mock_ig_pub:
+            pub_res = await client.post(
+                f"/api/reels/jobs/{up_job_id}/publish",
+                json={"thumb_offset_ms": 4500},
+            )
+        assert pub_res.status_code == 200
+        assert mock_ig_pub.await_args.kwargs["thumb_offset_ms"] == 4500
+
+        up_job_after = (await client.get(f"/api/reels/jobs/{up_job_id}")).json()
+        assert up_job_after["thumb_offset_ms"] == 4500

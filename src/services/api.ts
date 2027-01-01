@@ -1119,6 +1119,9 @@ export interface ReelJobItem {
   comment_text?: string | null;
   ig_comment_id?: string | null;
   tg_comment_message_id?: string | null;
+  hook_text?: string | null;
+  hook_duration_ms?: number;
+  thumb_offset_ms?: number;
   error_message: string | null;
   created_at: string;
   updated_at: string;
@@ -1156,6 +1159,7 @@ export interface ReelTelegramPublishResponse {
 export interface ReelPublishPayload {
   caption?: string;
   comment_text?: string;
+  thumb_offset_ms?: number;
 }
 
 export interface ReelTelegramPublishPayload {

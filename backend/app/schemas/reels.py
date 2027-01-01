@@ -36,6 +36,9 @@ class ReelJobRead(BaseModel):
     comment_text: str | None = None
     ig_comment_id: str | None = None
     tg_comment_message_id: str | None = None
+    hook_text: str | None = None
+    hook_duration_ms: int = 2500
+    thumb_offset_ms: int = 0
     error_message: str | None = None
     created_at: datetime
     updated_at: datetime
@@ -48,6 +51,7 @@ class ReelPublishRequest(BaseModel):
     author: str | None = Field(default=None, max_length=255)
     comment_text: str | None = Field(default=None, max_length=2200)
     pin_telegram_comment: bool = False
+    thumb_offset_ms: int | None = Field(default=None)
 
 
 class ReelPublishResponse(BaseModel):

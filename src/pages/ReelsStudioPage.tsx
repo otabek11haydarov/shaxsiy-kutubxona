@@ -3,6 +3,7 @@ import {
   AlertCircle,
   BookmarkCheck,
   BookmarkPlus,
+  Camera,
   CheckCircle2,
   Clapperboard,
   Clock,
@@ -212,6 +213,9 @@ export const ReelsStudioPage: React.FC = () => {
   const [bookTitle, setBookTitle] = useState('');
   const [author, setAuthor] = useState('');
   const [duration, setDuration] = useState<number>(10);
+  const [hookText, setHookText] = useState('');
+  const [hookDurationMs, setHookDurationMs] = useState<number>(2500);
+  const [thumbOffsetSec, setThumbOffsetSec] = useState<string>('0');
   const [caption, setCaption] = useState('#kitob #mutolaa #shaxsiykutubxona #iqtibos');
   const [captionTouched, setCaptionTouched] = useState(false);
   const [commentText, setCommentText] = useState('');
@@ -236,6 +240,7 @@ export const ReelsStudioPage: React.FC = () => {
   const [publishing, setPublishing] = useState(false);
 
   const videoInputRef = useRef<HTMLInputElement | null>(null);
+  const previewVideoRef = useRef<HTMLVideoElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const musicInputRef = useRef<HTMLInputElement | null>(null);
   const prevStatusRef = useRef<ReelJobStatus | null>(null);
@@ -510,6 +515,23 @@ export const ReelsStudioPage: React.FC = () => {
     setPublishTarget(null);
   };
 
+  const parsedThumbOffsetMs = useMemo(() => {
+    const n = Number(thumbOffsetSec);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.round(n * 1000);
+  }, [thumbOffsetSec]);
+
+  const formattedThumbSec = useMemo(() => {
+    return (parsedThumbOffsetMs / 1000).toFixed(1);
+  }, [parsedThumbOffsetMs]);
+
+  const handleUseCurrentVideoFrame = () => {
+    const videoEl = previewVideoRef.current;
+    if (!videoEl) return;
+    const ms = Math.max(0, Math.round((videoEl.currentTime || 0) * 1000));
+    setThumbOffsetSec((ms / 1000).toFixed(1));
+  };
+
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
@@ -518,10 +540,24 @@ export const ReelsStudioPage: React.FC = () => {
       setFormError(t('reels.errVideoRequired'));
       return;
     }
+    const rawThumbSec = Number(thumbOffsetSec || '0');
+    if (!Number.isFinite(rawThumbSec) || rawThumbSec < 0) {
+      setFormError(t('reels.errThumbNegative'));
+      return;
+    }
+    if (hookText.trim().length > 90) {
+      setFormError(t('reels.errHookTooLong'));
+      return;
+    }
 
+    const thumbOffsetMsValue = Math.round(rawThumbSec * 1000);
     const fd = new FormData();
     fd.append('video', readyVideoFile);
     fd.append('caption', caption.trim());
+    fd.append('thumb_offset_ms', String(thumbOffsetMsValue));
+    if (hookText.trim()) {
+      fd.append('hook_text', hookText.trim());
+    }
     if (quote.trim()) {
       fd.append('quote', quote.trim());
     }
@@ -555,6 +591,9 @@ export const ReelsStudioPage: React.FC = () => {
         quote: resolvedQuote,
         caption: resolvedCaption,
         comment_text: commentText.trim() || null,
+        hook_text: hookText.trim() || null,
+        hook_duration_ms: hookDurationMs,
+        thumb_offset_ms: thumbOffsetMsValue,
         status: res.status,
         video_url: res.video_url,
         ig_media_id: null,
@@ -630,6 +669,17 @@ export const ReelsStudioPage: React.FC = () => {
       setFormError(t('reels.errRequired'));
       return;
     }
+    const cleanedHook = hookText.trim();
+    if (cleanedHook.length > 90) {
+      setFormError(t('reels.errHookTooLong'));
+      return;
+    }
+    const rawThumbSec = Number(thumbOffsetSec || '0');
+    if (!Number.isFinite(rawThumbSec) || rawThumbSec < 0) {
+      setFormError(t('reels.errThumbNegative'));
+      return;
+    }
+    const thumbOffsetMsValue = Math.round(rawThumbSec * 1000);
 
     const fd = new FormData();
     fd.append('image', imageFile);
@@ -641,6 +691,11 @@ export const ReelsStudioPage: React.FC = () => {
     fd.append('author', author.trim());
     fd.append('duration', String(duration));
     fd.append('music_start', String(Math.max(0, Number(musicStart) || 0)));
+    if (cleanedHook) {
+      fd.append('hook_text', cleanedHook);
+    }
+    fd.append('hook_duration_ms', String(hookDurationMs));
+    fd.append('thumb_offset_ms', String(thumbOffsetMsValue));
     if (caption.trim()) {
       fd.append('caption', caption.trim());
     }
@@ -661,6 +716,9 @@ export const ReelsStudioPage: React.FC = () => {
         quote: quote.trim(),
         caption: caption.trim(),
         comment_text: commentText.trim() || null,
+        hook_text: cleanedHook || null,
+        hook_duration_ms: hookDurationMs,
+        thumb_offset_ms: thumbOffsetMsValue,
         status: res.status,
         video_url: null,
         ig_media_id: null,
@@ -708,6 +766,7 @@ export const ReelsStudioPage: React.FC = () => {
       if (publishTarget === 'instagram' || publishTarget === 'both') {
         const igRes = await publishReelJob(workingJob.id, {
           caption: finalCaption,
+          thumb_offset_ms: parsedThumbOffsetMs,
           ...(finalComment ? { comment_text: finalComment } : {}),
         });
         workingJob = {
@@ -715,6 +774,7 @@ export const ReelsStudioPage: React.FC = () => {
           status: igRes.status,
           ig_media_id: igRes.ig_media_id,
           ig_comment_id: igRes.ig_comment_id ?? workingJob.ig_comment_id ?? null,
+          thumb_offset_ms: parsedThumbOffsetMs,
           error_message: null,
         };
         if (igRes.comment_error) {
@@ -804,6 +864,17 @@ export const ReelsStudioPage: React.FC = () => {
     }
     if (job.comment_text) {
       setCommentText(job.comment_text);
+    }
+    setThumbOffsetSec(
+      job.thumb_offset_ms && job.thumb_offset_ms > 0
+        ? (job.thumb_offset_ms / 1000).toFixed(1)
+        : '0'
+    );
+    if (job.hook_text !== undefined) {
+      setHookText(job.hook_text ?? '');
+    }
+    if (job.hook_duration_ms) {
+      setHookDurationMs(job.hook_duration_ms);
     }
   };
 
@@ -1206,6 +1277,31 @@ export const ReelsStudioPage: React.FC = () => {
                 </div>
               </div>
 
+              {/* Instagram Cover Frame (thumb_offset) */}
+              <div className="rounded-xl border border-line bg-elevated/50 p-3.5 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="reels-upload-thumb-offset"
+                    className="text-xs font-semibold uppercase tracking-wide text-muted"
+                  >
+                    {t('reels.thumbOffsetLabel')}
+                  </label>
+                  <span className="rounded-md bg-[#F27B35]/15 px-2 py-0.5 text-[11px] font-bold text-[#F5B73B] tabular-nums">
+                    {t('reels.coverTimestampBadge', { sec: formattedThumbSec })}
+                  </span>
+                </div>
+                <input
+                  id="reels-upload-thumb-offset"
+                  type="number"
+                  min={0}
+                  step={0.5}
+                  value={thumbOffsetSec}
+                  onChange={(e) => setThumbOffsetSec(e.target.value)}
+                  className="w-full rounded-xl border border-line bg-surface px-3.5 py-2 text-sm text-primary tabular-nums focus:border-[#F27B35] focus:outline-none"
+                />
+                <p className="text-[11px] text-muted">{t('reels.thumbOffsetHint')}</p>
+              </div>
+
               {/* Caption Editor */}
               <div>
                 <div className="flex items-center justify-between mb-1.5">
@@ -1494,8 +1590,63 @@ export const ReelsStudioPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Duration Slider & Music Start Offset */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center rounded-xl border border-line bg-elevated/50 p-4">
+          {/* Optional Opening Hook Headline (1–3.5s) */}
+          <div className="rounded-xl border border-[#F27B35]/30 bg-elevated/50 p-4 space-y-3">
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label
+                  htmlFor="reels-hook-text"
+                  className="block text-xs font-semibold uppercase tracking-wide text-muted"
+                >
+                  {t('reels.hookTextLabel')}
+                </label>
+                <span
+                  className={`text-[11px] tabular-nums ${
+                    hookText.length > 80 ? 'text-[#F27B35] font-semibold' : 'text-muted'
+                  }`}
+                >
+                  {hookText.length} / 90
+                </span>
+              </div>
+              <input
+                id="reels-hook-text"
+                type="text"
+                maxLength={90}
+                value={hookText}
+                onChange={(e) => setHookText(e.target.value)}
+                placeholder={t('reels.hookTextPlaceholder')}
+                className="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 text-sm text-primary placeholder:text-muted/60 focus:border-[#F27B35] focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wide text-muted">
+                {t('reels.hookDurationLabel')}
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {[1500, 2000, 2500, 3000, 3500].map((ms) => {
+                  const active = hookDurationMs === ms;
+                  return (
+                    <button
+                      key={ms}
+                      type="button"
+                      onClick={() => setHookDurationMs(ms)}
+                      className={`rounded-lg border px-2.5 py-1 text-xs font-bold tabular-nums transition ${
+                        active
+                          ? 'border-[#F27B35] bg-[#F27B35]/20 text-[#F5B73B]'
+                          : 'border-line bg-surface text-muted hover:text-primary'
+                      }`}
+                    >
+                      {(ms / 1000).toFixed(1)}s
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Duration Slider, Music Start & Instagram Cover Frame */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-start rounded-xl border border-line bg-elevated/50 p-4">
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label
@@ -1540,6 +1691,24 @@ export const ReelsStudioPage: React.FC = () => {
                 step={1}
                 value={musicStart}
                 onChange={(e) => setMusicStart(e.target.value)}
+                className="w-full rounded-xl border border-line bg-surface px-3.5 py-2 text-sm text-primary tabular-nums focus:border-[#F27B35] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="reels-generate-thumb-offset"
+                className="block text-xs font-semibold uppercase tracking-wide text-muted mb-1.5"
+              >
+                {t('reels.thumbOffsetLabel')}
+              </label>
+              <input
+                id="reels-generate-thumb-offset"
+                type="number"
+                min={0}
+                step={0.5}
+                value={thumbOffsetSec}
+                onChange={(e) => setThumbOffsetSec(e.target.value)}
                 className="w-full rounded-xl border border-line bg-surface px-3.5 py-2 text-sm text-primary tabular-nums focus:border-[#F27B35] focus:outline-none"
               />
             </div>
@@ -1639,6 +1808,7 @@ export const ReelsStudioPage: React.FC = () => {
           <div className="mx-auto w-full max-w-[310px] aspect-[9/16] overflow-hidden rounded-3xl border border-[#F27B35]/35 bg-[#140D08] shadow-2xl relative flex flex-col justify-center">
             {studioMode === 'upload' && showLocalVideoPreview && readyVideoPreviewUrl ? (
               <video
+                ref={previewVideoRef}
                 key={readyVideoPreviewUrl}
                 src={readyVideoPreviewUrl}
                 controls
@@ -1648,6 +1818,7 @@ export const ReelsStudioPage: React.FC = () => {
               />
             ) : activeJob && (activeJob.status === 'ready' || activeJob.status === 'published') && activeJob.video_url ? (
               <video
+                ref={previewVideoRef}
                 key={activeJob.video_url}
                 src={activeJob.video_url}
                 controls
@@ -1669,7 +1840,7 @@ export const ReelsStudioPage: React.FC = () => {
               </div>
             ) : (
               /* Live Editorial Brand Style Preview (Dark Obsidian #140D08 + Amber #F27B35/#F5B73B, NO page number) */
-              <div className="relative h-full w-full flex flex-col items-center justify-center p-5 text-center">
+              <div className="relative h-full w-full flex flex-col items-center justify-center p-5 text-center gap-3">
                 {imagePreviewUrl && (
                   <img
                     src={imagePreviewUrl}
@@ -1677,6 +1848,17 @@ export const ReelsStudioPage: React.FC = () => {
                     aria-hidden="true"
                     className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-25 blur-sm"
                   />
+                )}
+                {hookText.trim() && (
+                  <div className="relative z-10 w-full rounded-xl border border-[#F27B35]/70 bg-[#140D08]/90 px-3.5 py-2 text-center shadow-lg">
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-2 top-2 bottom-2 w-1 rounded-full bg-[#F27B35]"
+                    />
+                    <p className="pl-2 text-[11px] font-bold text-[#FFF7ED] leading-snug line-clamp-2">
+                      {hookText.trim()}
+                    </p>
+                  </div>
                 )}
                 <div className="relative z-10 w-full rounded-2xl border border-[#F27B35]/40 bg-[#140D08]/80 px-5 py-7 backdrop-blur-sm space-y-4">
                   <div className="mx-auto h-1 w-10 rounded-full bg-[#F5B73B]" />
@@ -1692,6 +1874,26 @@ export const ReelsStudioPage: React.FC = () => {
               </div>
             )}
           </div>
+
+          {/* Cover Frame Picker Helper when HTML5 <video> is rendered */}
+          {((studioMode === 'upload' && showLocalVideoPreview && readyVideoPreviewUrl) ||
+            (activeJob &&
+              (activeJob.status === 'ready' || activeJob.status === 'published') &&
+              activeJob.video_url)) && (
+            <div className="mx-auto w-full max-w-[310px] flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-elevated/60 px-3 py-2">
+              <button
+                type="button"
+                onClick={handleUseCurrentVideoFrame}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#F27B35]/45 bg-[#F27B35]/15 px-2.5 py-1.5 text-xs font-semibold text-[#F5B73B] transition hover:border-[#F27B35] hover:bg-[#F27B35]/25"
+              >
+                <Camera className="h-3.5 w-3.5" />
+                {t('reels.useCurrentFrameBtn')}
+              </button>
+              <span className="text-xs font-bold text-primary tabular-nums">
+                {t('reels.coverTimestampBadge', { sec: formattedThumbSec })}
+              </span>
+            </div>
+          )}
 
           {/* Error Notice */}
           {activeJob?.error_message && (
@@ -1734,6 +1936,30 @@ export const ReelsStudioPage: React.FC = () => {
           {/* Download & Publish Actions */}
           {activeJob?.video_url && (
             <div className="space-y-3">
+              {/* Instagram Cover Frame (thumb_offset) Override in Job Detail / Publish Card */}
+              <div className="rounded-xl border border-line bg-elevated/50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <label
+                  htmlFor="reels-publish-thumb-offset"
+                  className="text-xs font-semibold text-muted"
+                >
+                  {t('reels.thumbOffsetLabel')}
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    id="reels-publish-thumb-offset"
+                    type="number"
+                    min={0}
+                    step={0.5}
+                    value={thumbOffsetSec}
+                    onChange={(e) => setThumbOffsetSec(e.target.value)}
+                    className="w-24 rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-semibold text-primary tabular-nums focus:border-[#F27B35] focus:outline-none"
+                  />
+                  <span className="text-[11px] font-semibold text-[#F5B73B] tabular-nums">
+                    {t('reels.coverTimestampBadge', { sec: formattedThumbSec })}
+                  </span>
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {activeJob.status === 'ready' && !activeJob.ig_media_id && (
                   <button

@@ -26,6 +26,7 @@ OBSIDIAN_BG = (20, 13, 8)  # #140D08
 AMBER_ORANGE = (242, 123, 53)  # #F27B35
 AMBER_GOLD = (245, 183, 59)  # #F5B73B
 CREAM_TEXT = (250, 243, 235)  # #FAF3EB
+WARM_CREAM_HOOK = (255, 247, 237)  # #FFF7ED
 MUTED_BRONZE = (196, 172, 148)
 
 MAX_REEL_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB
@@ -280,6 +281,83 @@ def _wrap_text(
     return lines or [text.strip()]
 
 
+def _compose_hook_overlay(
+    *,
+    work_dir: Path,
+    hook_text: str,
+) -> tuple[Path, int, int]:
+    """
+    Render a compact cropped RGBA opening headline banner (width=928px, <1MB RAM)
+    positioned in the upper safe zone (~14-16% from top of 1080x1920) so it never
+    overlaps the quote card or «Book Title».
+    """
+    clean_hook = hook_text.strip()
+    banner_w = 928
+    pad_x = 46
+    pad_y = 24
+    max_text_w = banner_w - pad_x * 2 - 18
+
+    scratch = Image.new("RGBA", (banner_w, 240), (0, 0, 0, 0))
+    sdraw = ImageDraw.Draw(scratch)
+
+    chosen_size = 30
+    chosen_font = _load_font("sans_bold", chosen_size)
+    chosen_lines = _wrap_text(sdraw, clean_hook, chosen_font, max_text_w)[:3]
+    for candidate_size in (40, 36, 33, 30):
+        candidate_font = _load_font("sans_bold", candidate_size)
+        candidate_lines = _wrap_text(sdraw, clean_hook, candidate_font, max_text_w)
+        if len(candidate_lines) <= 3:
+            chosen_size = candidate_size
+            chosen_font = candidate_font
+            chosen_lines = candidate_lines
+            break
+    del sdraw, scratch
+
+    line_h = int(chosen_size * 1.28)
+    text_block_h = len(chosen_lines) * line_h
+    banner_h = min(192, max(108, text_block_h + pad_y * 2))
+
+    banner = Image.new("RGBA", (banner_w, banner_h), (0, 0, 0, 0))
+    bdraw = ImageDraw.Draw(banner)
+
+    # Subtle dark obsidian container with warm amber-orange hairline border
+    bdraw.rounded_rectangle(
+        (0, 0, banner_w - 1, banner_h - 1),
+        radius=28,
+        fill=(*OBSIDIAN_BG, 226),
+        outline=(*AMBER_ORANGE, 185),
+        width=2,
+    )
+
+    # Thin burnt amber-orange left accent bar inside the banner
+    bdraw.rounded_rectangle(
+        (18, 22, 24, banner_h - 22),
+        radius=3,
+        fill=(*AMBER_ORANGE, 245),
+    )
+
+    cur_y = (banner_h - text_block_h) // 2
+    for line in chosen_lines:
+        if line:
+            bbox = bdraw.textbbox((0, 0), line, font=chosen_font)
+            tw = bbox[2] - bbox[0]
+            tx = max(36, (banner_w - tw) // 2 + 6)
+            # Subtle dark text shadow for legibility
+            bdraw.text((tx + 1, cur_y + 2), line, font=chosen_font, fill=(10, 6, 4, 190))
+            bdraw.text((tx, cur_y), line, font=chosen_font, fill=(*WARM_CREAM_HOOK, 255))
+        cur_y += line_h
+
+    hook_path = work_dir / "overlay_hook.png"
+    banner.save(hook_path, format="PNG")
+    del bdraw, banner
+
+    x_pos = (CANVAS_WIDTH - banner_w) // 2
+    # Center around 14.4% from top (y=276), strictly above card_top=388 (bottom <= 364)
+    y_center = 276
+    y_pos = max(164, min(364 - banner_h, y_center - banner_h // 2))
+    return hook_path, x_pos, y_pos
+
+
 def _compose_reel_assets(
     *,
     image_path: Path,
@@ -287,6 +365,7 @@ def _compose_reel_assets(
     quote: str,
     book_title: str,
     author: str,
+    hook_text: str | None = None,
 ) -> tuple[Path, Path, Path]:
     """
     Compose 9:16 (1080x1920) aesthetic visual layers on dark obsidian (#140D08)
@@ -345,8 +424,9 @@ def _compose_reel_assets(
     draw = ImageDraw.Draw(main_overlay)
 
     # Editorial card container
+    has_hook = bool((hook_text or "").strip())
     card_margin_x = 76
-    card_top = 340
+    card_top = 388 if has_hook else 340
     card_bottom = 1580
     draw.rounded_rectangle(
         (card_margin_x, card_top, CANVAS_WIDTH - card_margin_x, card_bottom),
@@ -382,7 +462,7 @@ def _compose_reel_assets(
 
     # Auto-scale quote font so short & long quotes fit comfortably inside safe bounds
     max_text_w = CANVAS_WIDTH - (card_margin_x + 76) * 2
-    max_quote_h = 740
+    max_quote_h = 700 if has_hook else 740
     quote_font = _load_font("serif_bold", 54)
     wrapped_lines: list[str] = []
     line_height = 72
@@ -506,6 +586,8 @@ def render_book_reel(
     author: str,
     duration: float = 10.0,
     music_start: float = 0.0,
+    hook_text: str | None = None,
+    hook_duration_ms: int = 2500,
 ) -> Path:
     """
     Render a 9:16 vertical (1080x1920) Instagram Reel MP4 using Pillow + FFmpeg.
@@ -523,6 +605,8 @@ def render_book_reel(
     outro_dur = min(2.4, max(1.8, dur * 0.23))
     outro_start = max(2.0, dur - outro_dur)
     fade_dur = 0.45
+    clean_hook = (hook_text or "").strip() or None
+    clamped_hook_ms = max(1000, min(4000, int(hook_duration_ms)))
 
     with _RENDER_SEMAPHORE:
         gc.collect()
@@ -534,6 +618,7 @@ def render_book_reel(
                 quote=quote,
                 book_title=book_title,
                 author=author,
+                hook_text=clean_hook,
             )
 
             # Pre-composite flat 1080x1920 scenes once in Pillow so FFmpeg stays low-RAM
@@ -550,20 +635,54 @@ def render_book_reel(
                     scene_outro_path, format="JPEG", quality=92
                 )
             del bg_rgba
+
+            hook_overlay_info: tuple[Path, int, int, float] | None = None
+            if clean_hook:
+                hook_dur_sec = min(clamped_hook_ms / 1000.0, max(1.0, outro_start - 0.25))
+                hook_png_path, hook_x, hook_y = _compose_hook_overlay(
+                    work_dir=work_dir,
+                    hook_text=clean_hook,
+                )
+                hook_overlay_info = (hook_png_path, hook_x, hook_y, hook_dur_sec)
+
             gc.collect()
 
             # Build low-memory FFmpeg filter_complex (2 flat scenes crossfaded at 24 FPS)
-            filter_parts = [
-                f"[0:v]fps={VIDEO_FPS},format=yuv420p[vmain]",
-                f"[1:v]fps={VIDEO_FPS},format=yuv420p[voutro]",
-                (
-                    f"[vmain][voutro]xfade=transition=fade:"
-                    f"duration={fade_dur:.2f}:offset={max(0.8, outro_start - fade_dur):.2f},"
-                    f"fade=t=in:st=0:d=0.40:color=0x140D08,"
-                    f"fade=t=out:st={max(0.5, dur - 0.45):.2f}:d=0.45:color=0x140D08,"
-                    f"format=yuv420p[vout]"
-                ),
-            ]
+            if hook_overlay_info is not None:
+                hook_png_path, hook_x, hook_y, hook_dur_sec = hook_overlay_info
+                hook_fade_out_st = max(0.20, hook_dur_sec - 0.30)
+                filter_parts = [
+                    f"[0:v]fps={VIDEO_FPS},format=yuv420p[vmain]",
+                    f"[1:v]fps={VIDEO_FPS},format=yuv420p[voutro]",
+                    (
+                        f"[vmain][voutro]xfade=transition=fade:"
+                        f"duration={fade_dur:.2f}:offset={max(0.8, outro_start - fade_dur):.2f}[vbase]"
+                    ),
+                    (
+                        f"[2:v]fps={VIDEO_FPS},format=rgba,"
+                        f"fade=t=in:st=0.00:d=0.20:alpha=1,"
+                        f"fade=t=out:st={hook_fade_out_st:.2f}:d=0.30:alpha=1[vhook]"
+                    ),
+                    (
+                        f"[vbase][vhook]overlay=x={hook_x}:y={hook_y}:eof_action=pass:"
+                        f"enable='between(t,0,{hook_dur_sec:.2f})',"
+                        f"fade=t=in:st=0:d=0.40:color=0x140D08,"
+                        f"fade=t=out:st={max(0.5, dur - 0.45):.2f}:d=0.45:color=0x140D08,"
+                        f"format=yuv420p[vout]"
+                    ),
+                ]
+            else:
+                filter_parts = [
+                    f"[0:v]fps={VIDEO_FPS},format=yuv420p[vmain]",
+                    f"[1:v]fps={VIDEO_FPS},format=yuv420p[voutro]",
+                    (
+                        f"[vmain][voutro]xfade=transition=fade:"
+                        f"duration={fade_dur:.2f}:offset={max(0.8, outro_start - fade_dur):.2f},"
+                        f"fade=t=in:st=0:d=0.40:color=0x140D08,"
+                        f"fade=t=out:st={max(0.5, dur - 0.45):.2f}:d=0.45:color=0x140D08,"
+                        f"format=yuv420p[vout]"
+                    ),
+                ]
 
             cmd: list[str] = [
                 ffmpeg_bin,
@@ -591,11 +710,26 @@ def render_book_reel(
                 str(scene_outro_path),
             ]
 
+            audio_input_idx = 2
+            if hook_overlay_info is not None:
+                hook_png_path, _hx, _hy, hook_dur_sec = hook_overlay_info
+                cmd.extend(
+                    [
+                        "-loop",
+                        "1",
+                        "-t",
+                        f"{hook_dur_sec:.2f}",
+                        "-i",
+                        str(hook_png_path),
+                    ]
+                )
+                audio_input_idx = 3
+
             if music_path is not None and music_path.is_file():
                 cmd.extend(["-threads", "1", "-ss", f"{start_sec:.2f}", "-t", f"{dur:.2f}", "-i", str(music_path)])
                 audio_fade_out = max(0.5, dur - 1.0)
                 filter_parts.append(
-                    f"[2:a]apad=whole_dur={dur:.2f},"
+                    f"[{audio_input_idx}:a]apad=whole_dur={dur:.2f},"
                     f"afade=t=in:st=0:d=0.6,"
                     f"afade=t=out:st={audio_fade_out:.2f}:d=1.0,"
                     f"atrim=duration={dur:.2f}[aout]"
@@ -611,7 +745,7 @@ def render_book_reel(
                         "anullsrc=channel_layout=stereo:sample_rate=44100",
                     ]
                 )
-                filter_parts.append(f"[2:a]atrim=duration={dur:.2f}[aout]")
+                filter_parts.append(f"[{audio_input_idx}:a]atrim=duration={dur:.2f}[aout]")
 
             cmd.extend(
                 [
@@ -751,10 +885,12 @@ async def publish_instagram_reel(
     access_token: str | None = None,
     poll_interval: float = 4.0,
     max_wait_seconds: float = 180.0,
+    thumb_offset_ms: int = 0,
+    video_duration_ms: int | None = None,
 ) -> str:
     """
     Publish a rendered MP4 Reel to Instagram via official Instagram Graph API:
-    1. Create REELS media container
+    1. Create REELS media container (including integer thumb_offset only when > 0)
     2. Poll container status until FINISHED
     3. Publish container and return ig_media_id
     """
@@ -769,20 +905,34 @@ async def publish_instagram_reel(
             "IG_ACCESS_TOKEN sozlanmagan. Render yoki backend/.env faylida IG_ACCESS_TOKEN ni kiriting."
         )
 
+    effective_offset = int(thumb_offset_ms or 0)
+    if effective_offset < 0:
+        raise ValueError("thumb_offset_ms manfiy bo'lishi mumkin emas.")
+    if (
+        video_duration_ms is not None
+        and video_duration_ms > 0
+        and effective_offset >= int(video_duration_ms)
+    ):
+        effective_offset = max(0, int(video_duration_ms) - 500)
+
     graph_base = _get_graph_base(resolved_token)
 
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(30.0)) as client:
             # Step 1: Create REELS container
+            container_payload: dict[str, Any] = {
+                "media_type": "REELS",
+                "video_url": video_url,
+                "caption": caption,
+                "share_to_feed": "true",
+                "access_token": resolved_token,
+            }
+            if effective_offset > 0:
+                container_payload["thumb_offset"] = effective_offset
+
             create_resp = await client.post(
                 f"{graph_base}/{resolved_user_id}/media",
-                data={
-                    "media_type": "REELS",
-                    "video_url": video_url,
-                    "caption": caption,
-                    "share_to_feed": "true",
-                    "access_token": resolved_token,
-                },
+                data=container_payload,
             )
             if create_resp.status_code >= 400:
                 raise RuntimeError(

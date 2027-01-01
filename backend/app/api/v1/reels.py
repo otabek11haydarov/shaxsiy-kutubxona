@@ -93,6 +93,9 @@ def _serialize_reel_job(job: ReelJob) -> ReelJobRead:
         comment_text=job.comment_text,
         ig_comment_id=job.ig_comment_id,
         tg_comment_message_id=job.tg_comment_message_id,
+        hook_text=job.hook_text,
+        hook_duration_ms=job.hook_duration_ms if job.hook_duration_ms is not None else 2500,
+        thumb_offset_ms=job.thumb_offset_ms if job.thumb_offset_ms is not None else 0,
         error_message=job.error_message,
         created_at=job.created_at,
         updated_at=job.updated_at,
@@ -157,6 +160,8 @@ async def process_reel_generation_job(
     author: str,
     duration: float,
     music_start: float,
+    hook_text: str | None = None,
+    hook_duration_ms: int = 2500,
 ) -> None:
     """Background worker: renders MP4 via FFmpeg, uploads to Supabase Storage, cleans temp files."""
     session_factory = get_session_factory()
@@ -181,6 +186,8 @@ async def process_reel_generation_job(
             author=author,
             duration=duration,
             music_start=music_start,
+            hook_text=hook_text,
+            hook_duration_ms=hook_duration_ms,
         )
 
         video_url = await asyncio.to_thread(
@@ -219,10 +226,24 @@ async def upload_ready_reel(
     book_title: str | None = Form(default=None, max_length=255),
     author: str | None = Form(default=None, max_length=255),
     comment_text: str | None = Form(default=None, max_length=2200),
+    thumb_offset_ms: int = Form(default=0),
+    hook_text: str | None = Form(default=None),
     current_user: User = Depends(require_super_admin),
     db: AsyncSession = Depends(get_db),
 ) -> ReelUploadResponse:
     """Upload a pre-rendered .mp4 directly to Supabase Storage (no FFmpeg, zero OOM)."""
+    if int(thumb_offset_ms) < 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="thumb_offset_ms 0 yoki undan katta butun son bo'lishi kerak.",
+        )
+    cleaned_hook = (hook_text or "").strip() or None
+    if cleaned_hook and len(cleaned_hook) > 90:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Hook matni 90 ta belgidan oshmasligi kerak.",
+        )
+
     job_id = uuid.uuid4()
     temp_dir = Path(tempfile.mkdtemp(prefix=f"reel_up_{job_id.hex[:10]}_"))
     temp_video_path = temp_dir / f"{job_id}.mp4"
@@ -292,6 +313,8 @@ async def upload_ready_reel(
         quote=resolved_quote,
         caption=resolved_caption,
         comment_text=resolved_comment,
+        hook_text=cleaned_hook,
+        thumb_offset_ms=int(thumb_offset_ms),
         status=ReelJobStatus.ready.value,
         video_url=video_url,
     )
@@ -317,6 +340,9 @@ async def generate_reel(
     music_start: float = Form(default=0.0, ge=0.0, le=3600.0),
     caption: str | None = Form(default=None, max_length=2200),
     comment_text: str | None = Form(default=None, max_length=2200),
+    hook_text: str | None = Form(default=None),
+    hook_duration_ms: int = Form(default=2500),
+    thumb_offset_ms: int = Form(default=0),
     current_user: User = Depends(require_super_admin),
     db: AsyncSession = Depends(get_db),
 ) -> ReelGenerateResponse:
@@ -327,6 +353,19 @@ async def generate_reel(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Iqtibos, kitob nomi va muallif maydonlari to'ldirilishi shart.",
+        )
+
+    cleaned_hook = (hook_text or "").strip() or None
+    if cleaned_hook and len(cleaned_hook) > 90:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Hook matni 90 ta belgidan oshmasligi kerak.",
+        )
+    clamped_hook_duration_ms = max(1000, min(4000, int(hook_duration_ms)))
+    if int(thumb_offset_ms) < 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="thumb_offset_ms 0 yoki undan katta butun son bo'lishi kerak.",
         )
 
     image_bytes = await image.read(MAX_IMAGE_UPLOAD_BYTES + 1)
@@ -383,6 +422,9 @@ async def generate_reel(
             quote=cleaned_quote,
             caption=resolved_caption,
             comment_text=(comment_text or "").strip() or None,
+            hook_text=cleaned_hook,
+            hook_duration_ms=clamped_hook_duration_ms,
+            thumb_offset_ms=int(thumb_offset_ms),
             status=ReelJobStatus.queued.value,
         )
         db.add(job)
@@ -402,6 +444,8 @@ async def generate_reel(
         author=cleaned_author,
         duration=duration,
         music_start=music_start,
+        hook_text=cleaned_hook,
+        hook_duration_ms=clamped_hook_duration_ms,
     )
 
     return ReelGenerateResponse(job_id=job_id, status=ReelJobStatus.queued.value)
@@ -462,6 +506,15 @@ async def publish_reel_job(
             job.caption = payload.caption.strip()
         if payload.comment_text is not None:
             job.comment_text = payload.comment_text.strip() or None
+        if payload.thumb_offset_ms is not None:
+            if int(payload.thumb_offset_ms) < 0:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="thumb_offset_ms 0 yoki undan katta butun son bo'lishi kerak.",
+                )
+            job.thumb_offset_ms = int(payload.thumb_offset_ms)
+
+    effective_thumb_offset_ms = int(job.thumb_offset_ms or 0)
 
     job.status = ReelJobStatus.publishing.value
     job.error_message = None
@@ -472,6 +525,7 @@ async def publish_reel_job(
         ig_media_id = await publish_instagram_reel(
             video_url=job.video_url,
             caption=job.caption or "",
+            thumb_offset_ms=effective_thumb_offset_ms,
         )
     except Exception as exc:
         err_msg = _scrub_reel_error(str(exc) or "Instagram nashr qilishda xatolik yuz berdi.")

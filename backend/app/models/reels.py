@@ -4,7 +4,7 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, Text, desc, func, text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, desc, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -62,6 +62,19 @@ class ReelJob(Base):
     comment_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     ig_comment_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     tg_comment_message_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    hook_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    hook_duration_ms: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=2500,
+        server_default=text("2500"),
+    )
+    thumb_offset_ms: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

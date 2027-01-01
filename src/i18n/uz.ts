@@ -756,6 +756,15 @@ export const uz = {
   'reels.toastCommentPostedTg': 'Telegram izohi muvaffaqiyatli yuborildi!',
   'reels.toastCommentPostedTgPinned': 'Telegram izohi yuborildi va pin qilindi!',
   'reels.toastCommentPartialWarn': 'Reel joylandi, lekin izoh yuborishda xatolik: {error}',
+  'reels.hookTextLabel': 'Hook matni (1–3 soniya, ixtiyoriy)',
+  'reels.hookTextPlaceholder': 'Bu birgina gap butun kitobga teng...',
+  'reels.hookDurationLabel': 'Hook davomiyligi',
+  'reels.thumbOffsetLabel': 'Instagram muqova kadri (soniya)',
+  'reels.thumbOffsetHint': '0 = standart birinchi kadr (masalan: 3.5 s = 3500 ms).',
+  'reels.useCurrentFrameBtn': 'Shu kadrni muqova qilish',
+  'reels.coverTimestampBadge': 'Muqova: {sec} s',
+  'reels.errHookTooLong': 'Hook matni 90 ta belgidan oshmasligi kerak.',
+  'reels.errThumbNegative': "Muqova vaqti 0 yoki undan katta bo'lishi kerak.",
 } as const;
 
 export type TranslationKey = keyof typeof uz;

@@ -782,4 +782,13 @@ export const en: Record<TranslationKey, string> = {
   'reels.toastCommentPostedTg': 'Telegram comment posted successfully!',
   'reels.toastCommentPostedTgPinned': 'Telegram comment posted and pinned!',
   'reels.toastCommentPartialWarn': 'Reel published, but auto-comment failed: {error}',
+  'reels.hookTextLabel': 'Opening Hook Text (1–3s, optional)',
+  'reels.hookTextPlaceholder': 'This single sentence is worth the whole book...',
+  'reels.hookDurationLabel': 'Hook Duration',
+  'reels.thumbOffsetLabel': 'Instagram Cover Frame (seconds)',
+  'reels.thumbOffsetHint': '0 = default first frame (e.g. 3.5 s = 3500 ms).',
+  'reels.useCurrentFrameBtn': 'Use Current Frame as Cover',
+  'reels.coverTimestampBadge': 'Cover: {sec} s',
+  'reels.errHookTooLong': 'Hook text must not exceed 90 characters.',
+  'reels.errThumbNegative': 'Cover timestamp must be 0 or greater.',
 };
